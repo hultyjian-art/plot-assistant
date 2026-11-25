@@ -149,6 +149,11 @@ export const MSG = {
   settingsMigrated: '旧位置的设置已经搬到固定位置，以后换脚本也不会再丢',
   settingsDefaultsMigrated: '默认值升级过一次：右键的默认动作已改成「回填修改」',
 
+} as const;
+
+/** 设置面板界面文字。 */
+export const UI = {
+  /** 标题与菜单提示都带产物名：完整版「剧情推进助手」，轻量版「剧情推进助手·轻」 */
   panelTitleOf: (name: string): string => `${name}设置`,
   menuTooltipOf: (name: string): string => `打开${name}的设置`,
   /** 左侧功能列：三个大功能，点哪个右边就进哪一套页面 */
