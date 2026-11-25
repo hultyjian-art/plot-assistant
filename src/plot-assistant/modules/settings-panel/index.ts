@@ -3,7 +3,7 @@
  * 面板组件本身不碰酒馆，只负责显示与编辑。
  */
 import { createApp } from 'vue';
-import { createScriptIdDiv, teleportStyle } from '@util/script';
+import { createScriptIdDiv } from '@util/script';
 import { INSTANCE_ATTR, MODAL_HOST_ID, TOAST_URGENT_MS } from '../constants';
 import { pageQuery, pageToastr } from '../tavern';
 import { loadSettings, saveSettings } from '../settings';
@@ -34,10 +34,22 @@ export function showPrefsPanel(ctx: RerushContext): void {
 
   const $host = createScriptIdDiv().attr('id', MODAL_HOST_ID).appendTo('body');
   $host.attr(INSTANCE_ATTR, ctx.state.instanceId);
-  // 挂载点自身先复位：外界的美化规则若给 body 下的 div 设了 transform / filter /
-  // perspective，面板这个 position: fixed 的蒙层就会改成相对它定位，整个面板会错位。
-  // 样式表里也有一条 #rh-prefs-host 的同类规则，两处互为保险（这里不依赖 id 拼写）。
-  $host[0]?.style.setProperty('all', 'unset', 'important');
+  const host = $host[0];
+  // 挂载点自身先复位；Shadow DOM 只封面板内部，host 仍在酒馆页面里，这条不能省。
+  host?.style.setProperty('all', 'unset', 'important');
+  if (!host) return;
+
+  // ── Shadow DOM 硬隔离（第138次）────────────────────────────────────────
+  const shadow = host.attachShadow({ mode: 'open' });
+  const doc = shadow.ownerDocument;
+  const styleText = Array.from(document.querySelectorAll('head > style'))
+    .map(style => style.textContent ?? '')
+    .join('\n');
+  const styleEl = doc.createElement('style');
+  styleEl.textContent = styleText;
+  shadow.appendChild(styleEl);
+  const mountPoint = doc.createElement('div');
+  shadow.appendChild(mountPoint);
 
   let destroyStyles = (): void => {};
   let alreadyClosed = false;
@@ -71,7 +83,6 @@ export function showPrefsPanel(ctx: RerushContext): void {
     onClose: close,
   });
 
-  app.mount($host[0]);
-  // 面板样式在 iframe 里生成，酒馆页面看不到，必须复制过去
-  destroyStyles = teleportStyle().destroy;
+  app.mount(mountPoint);
+  destroyStyles = () => styleEl.remove();
 }

@@ -149,11 +149,6 @@ export const MSG = {
   settingsMigrated: '旧位置的设置已经搬到固定位置，以后换脚本也不会再丢',
   settingsDefaultsMigrated: '默认值升级过一次：右键的默认动作已改成「回填修改」',
 
-} as const;
-
-/** 设置面板界面文字。 */
-export const UI = {
-  /** 标题与菜单提示都带产物名：完整版「剧情推进助手」，轻量版「剧情推进助手·轻」 */
   panelTitleOf: (name: string): string => `${name}设置`,
   menuTooltipOf: (name: string): string => `打开${name}的设置`,
   /** 左侧功能列：三个大功能，点哪个右边就进哪一套页面 */
@@ -215,25 +210,16 @@ export const UI = {
     presetPicked: '本地已有',
     presetAcuUsing: (name: string) => `数据库脚本当前对这张卡用的是「${name}」。`,
 
-    /** 本地预设库（从数据库抄进来的一份完整副本） */
+    /** 本地预设库（文件导入或面板新建得到，与数据库脚本各存各的） */
     presetStoreTitle: '本地预设库',
     presetStoreHint:
-      '这里的每一份都是导入时抄下来的完整副本。导入之后数据库那边改了、删了、甚至脚本根本没加载，这边都照旧能用。',
-    presetImportAll: '从数据库导入',
-    presetStoreEmpty: '本地还没有预设。点上面的「从数据库导入」，把数据库里的预设抄一份过来。',
+      '这里的每一份都是你自己导入或新建的完整预设，跟数据库脚本各存各的。本地还没有预设时，到「任务」页挑个 JSON 文件导入。',
     presetStoreDelete: '删掉这份本地副本',
-    presetImportDone: (added: number, replaced: number, kept: number, skipped: number) => {
-      const parts = [`新增 ${added} 份`];
-      if (replaced > 0) parts.push(`覆盖 ${replaced} 份`);
-      if (kept > 0) parts.push(`${kept} 份重名已保留你本地的版本`);
-      if (skipped > 0) parts.push(`${skipped} 份读不出来被跳过`);
-      return `导入完成：${parts.join('，')}。`;
-    },
 
     /** 预设编辑器（改的是本地库里的副本，绝不写数据库脚本） */
     presetEditOpen: '编辑这份预设',
     presetEditNotLocal:
-      '这份预设是实时从数据库脚本读的，本页不写它任何东西。想改就先点上面的「从数据库导入」抄一份到本地，再编辑本地那份。',
+      '这份预设是实时从数据库脚本读的，本页不写它任何东西。想改就到「任务」页导入一份预设文件存一份，再编辑本地那份。',
     presetEditIntro:
       '改的是本地库里这份副本，数据库脚本那边不会被动到。改完点「应用修改」，再点面板底部的「保存设置」才真正落盘。',
     presetEditApply: '应用修改',
@@ -337,20 +323,11 @@ export const UI = {
     editorBlockOff: '关',
     editorTaskNoBlocks: '这个任务的提示词块全关了 —— 它会被跳过，不请求 AI。',
 
-    /** 导入 / 导出 */
-    ioTitle: '导入 / 导出',
-    ioHint: '导出的格式与数据库脚本一致（一个 JSON 数组），它能直接吃下；它导出的文件这里也能直接导入。',
+    /** 预设文件导入 / 导出 */
     ioImportFile: '导入',
     ioImportFileHint: '挑一个 JSON 文件，同名会覆盖本地那份。',
     ioExportHint: '把当前选中的预设存成 .json，可以直接喂给数据库脚本的「导入预设」。',
-    ioPaste: '粘贴 JSON',
-    ioPastePlaceholder: '把预设 JSON 粘在这里（数组、单个预设对象、或 {presets:[...]} 都行）',
-    ioPasteDo: '导入这段 JSON',
     ioExport: '导出',
-    ioExportCopy: '复制',
-    ioExportDownload: '下载 .json',
-    ioExportEmpty: '先在列表里选一份预设，再导出。',
-    ioExportCopied: '已复制到剪贴板。',
     ioImported: (added: number, replaced: number, skipped: number) => {
       const parts = [`导入 ${added} 份`];
       if (replaced > 0) parts.push(`覆盖同名 ${replaced} 份`);

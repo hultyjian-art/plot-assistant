@@ -30,14 +30,14 @@ export interface StoredPlotPreset {
    * 存原始数据的话，改转换逻辑不需要迁移用户已经导入的预设。
    */
   data: Record<string, unknown>;
-  /** 从哪来的。界面上要区分「从数据库导的」和「粘进来的」。 */
+  /** 从哪来的。界面上要区分「从数据库导的」和「从文件导入的」。 */
   source: StoredPresetSource;
   /** 导入时间（毫秒）。只用于展示，不参与运行。 */
   importedAt: number;
 }
 
-/** 从哪来的。`local` = 面板里新建或另存为出来的，没经过任何导入。 */
-export type StoredPresetSource = 'acu' | 'paste' | 'local';
+/** 从哪来的。`local` = 面板里新建或另存为出来的，没经过任何导入；`paste` 是老版本落盘值，保留只为兼容老数据。 */
+export type StoredPresetSource = 'acu' | 'file' | 'paste' | 'local';
 
 /**
  * 单份预设的体积上限（按 JSON 字符数算）。
@@ -255,7 +255,8 @@ export function removeStoredPreset(presets: readonly StoredPlotPreset[], name: s
 export function describePresetSource(source: StoredPresetSource): string {
   if (source === 'acu') return '数据库';
   if (source === 'local') return '本地新建';
-  return '粘贴导入';
+  // 'paste' 是老版本落盘的来源值（当时粘贴框已移除、实际来源是文件导入），老数据照常显示。
+  return '文件导入';
 }
 
 /** 导入一条预设的结果，直接拿去当面板提示。 */

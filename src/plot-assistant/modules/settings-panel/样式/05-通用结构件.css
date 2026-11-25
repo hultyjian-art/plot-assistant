@@ -13,37 +13,6 @@
         影响推进重刷页。
    ══════════════════════════════════════════════════════════════════════════ */
 
-.rh-card {
-  --acu-bg-0: var(--rh-bg);
-  --acu-bg-1: var(--rh-bg-pure);
-  --acu-bg-2: var(--rh-bg-soft);
-  --acu-bg-3: var(--rh-bg-hover);
-  --acu-border: var(--rh-line);
-  --acu-border-2: var(--rh-line-input);
-  --acu-text-1: var(--rh-fg);
-  --acu-text-2: var(--rh-fg-soft);
-  --acu-text-3: var(--rh-fg-dim);
-  --acu-accent: var(--rh-accent);
-  --acu-accent-2: var(--rh-accent-deep);
-  --acu-on-accent: #fefeff;
-  --acu-accent-glow: var(--rh-accent-ring);
-  --acu-success: var(--rh-ok);
-  --acu-warning: #b45309;
-  --acu-danger: var(--rh-danger);
-  --acu-hover-overlay: rgba(16, 18, 27, 0.06);
-  --acu-radius-lg: 12px;
-  --acu-radius-md: 10px;
-  --acu-radius-sm: 8px;
-  --acu-shadow: 0 12px 32px var(--rh-shadow);
-  --acu-font-ui: var(--rh-font);
-  --acu-font-mono: var(--rh-font-mono);
-  --acu-font-size-caption: 11px;
-  --acu-font-size-body: 12px;
-  --acu-font-size-body-lg: 13px;
-  --acu-font-size-panel-title: 14px;
-  --acu-line-height-body: 1.45;
-}
-
 /* ── 分页标签 ── */
 .rh-card .acu-page-tabs {
   display: flex !important;

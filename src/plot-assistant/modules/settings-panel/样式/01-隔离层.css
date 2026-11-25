@@ -1,29 +1,17 @@
 
 /* ══════════════════════════════════════════════════════════════════════════
-   隔离层：本面板必须自包含 —— 外观只由这份样式决定，不受酒馆主题与任何美化影响。
+   隔离层（第139次瘦身）：面板自包含的色值令牌与继承断点。
 
-   污染不是假想，酒馆自带 public/style.css 里就有若干条会直接命中面板元素：
-     · 135 行  * { text-shadow: 0 0 calc(var(--shadowWidth)*1px) var(--SmartThemeShadowColor) }
-                —— 命中面板内每一个元素；主题把阴影色改亮或宽度调大，文字就发虚发花
-     · 150 行  body { font-family: var(--mainFontFamily); font-size: var(--mainFontSize);
-                       color: var(--SmartThemeBodyColor) }        —— 沿继承链渗进来
-     · 1566 行 input, select, button { font-family/font-size/color: 主题变量 }
-     · 1544 行 textarea { background-color: var(--black30a); border/color: 主题变量 }
-     · 3039 行 select { background-color: var(--black30a); appearance: none;
-                        background-image: url('/img/down-arrow.svg') }
-     · 3055 行 select option { background-color: var(--white50a); color: var(--black70a) }
-     · 701 行  code { font-family: var(--monoFontFamily); border/background/color: 主题变量 }
-     · 2612 行 textarea::placeholder
-     · 170 行起 ::-webkit-scrollbar
+   第138次起面板整体挂进 Shadow DOM，酒馆主题 / 美化包的 CSS 选择器跨不进
+   这道边界，所以旧版那段「酒馆 style.css 第几行直接命中面板、要用 !important
+   和特异性抢回来」的说明已经作废，随之作废的还有：全子树属性兜底、控件标签
+   兜底里纯防外界的那些行、横排复位重复类与星号全覆盖、非继承属性复位。
 
-   这些是**直接命中**而非继承，所以既要给面板根做继承断点，也要在控件上逐项钉死。
-   又因为主题作者（尤其美化包）普遍用 !important，本文件对“颜色 / 背景 / 边框 / 阴影 /
-   字体族”一律带 !important；同为 !important 时靠选择器特异性与书写顺序决胜，
-   因此隔离层一律用 :where() 包裹（特异性 0）并写在本文件最前，
-   面板自己的规则（特异性 ≥ 0,1,0 且写在后面）随时可以覆盖它。
-
-   面板内所有色值都是本文件写死的字面量（集中在下面 --rh-* 令牌里），
-   不引用 --SmartTheme* / --mainFontFamily 之类的任何酒馆变量。
+   仍然必须留的两类（它们能穿过 Shadow DOM）：
+     1. CSS 自定义属性（--*）可继承，祖先 :root 的同名变量会渗进来 —— 下面
+        在 .rh-mask 上就近声明 --rh-* 与 --acu-* 映射，元素自身声明优先于继承值。
+     2. 普通可继承属性（字体 / 颜色 / 文字方向等）—— 同样在 .rh-mask 上钉死。
+   面板内所有色值都是本文件写死的 --rh-* 字面量，不引用任何酒馆变量。
    ══════════════════════════════════════════════════════════════════════════ */
 
 .rh-mask {
@@ -159,54 +147,19 @@
   color: var(--rh-fg-soft) !important;
   color-scheme: var(--rh-scheme, light) !important;
   visibility: visible !important;
-  opacity: 1 !important;
-  filter: none !important;
-  transform: none !important;
-  mix-blend-mode: normal !important;
-  isolation: isolate !important;
-}
-
-/* —— 挂载点复位：外界若给 body 下的 div 设了 transform / filter，
-      会让我们这个 position: fixed 的蒙层改成相对它定位，整个面板会错位 —— */
-#rh-prefs-host {
-  all: unset !important;
-}
-
-/* —— 全子树兜底（:where() 特异性为 0，只负责挡住面板没写到的属性）—— */
-:where(.rh-mask *) {
-  box-sizing: border-box !important;
-  text-shadow: none !important;
-  -webkit-text-fill-color: currentColor !important;
-  letter-spacing: normal !important;
-  word-spacing: normal !important;
-  text-transform: none !important;
-  text-indent: 0 !important;
-  font-variant: normal !important;
-  font-style: normal !important;
-  word-break: normal !important;
 }
 
 /*
- * 文字方向：部分手机浏览器的「竖排阅读」、美化包或主题 CSS 会把 writing-mode
- * 设成 vertical-*。它是**可继承**属性，顺着 html/body 渗进面板后，不只文字变成
- * 一字一列，连 flex 的 row 主轴也会转成竖直方向 —— 卡头标题与「主题」下拉、
- * 使用说明的顶部文字会挤成一团。上面 :where() 特异性为 0，压不住外界带
- * !important 的规则，所以这里把整棵子树钉回横排，并一并复位配套的排版属性
- * （面板自身没有任何竖排设计，钉死不会误伤）。
- *
- * 第134次强化：单类 .rh-mask * 的特异性只有 (0,1,0)，外界美化包若用「类组合」
- * 或对标题写同为 !important 的竖排规则、又排在本文件之后，就会后写胜出穿透。
- * 这里重复四次类名把特异性抬到 (0,4,0)，压住这类注入。已知边界：带 id 的
- * 选择器特异性 (1,0,0) 仍高于任何纯类重复，那种极端注入 CSS 层面压不住，
- * 只能靠 Shadow DOM 硬隔离（单独评估，本次不做）。
+ * 文字方向：writing-mode 是**可继承**属性，酒馆页面把它设成 vertical-* 时
+ * 会顺着 html/body 渗进 Shadow DOM（selector 进不来，但继承值照样进门）。
+ * 它是第138次之后仍需在面板根上钉死的少数属性之一。面板自身无竖排设计。
+ * 第139次删掉了当年打特异性竞赛留下的重复类与星号全覆盖 —— Shadow DOM
+ * 已挡住外界选择器，没有需要压的 !important 注入了。
  */
-.rh-mask.rh-mask.rh-mask.rh-mask,
-.rh-mask.rh-mask.rh-mask.rh-mask * {
-  writing-mode: horizontal-tb !important;
-  -webkit-writing-mode: horizontal-tb !important;
-  text-orientation: mixed !important;
-  text-combine-upright: none !important;
-  unicode-bidi: normal !important;
+.rh-mask {
+  writing-mode: horizontal-tb;
+  -webkit-writing-mode: horizontal-tb;
+  text-orientation: mixed;
 }
 
 /* —— 控件兜底：酒馆对裸标签 input/select/textarea/button/code 有直接规则 —— */

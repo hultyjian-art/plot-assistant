@@ -241,7 +241,7 @@ export async function appendPlotBlock(
   // 没导入过的人才回退到实时读，这样老用户升级后行为不变。
   const wantedPreset = plotSettings.presetName.trim();
   if (wantedPreset === '') {
-    return { ok: false, text: userText, note: '还没选剧情推进预设。去设置面板里选一个，或先「从数据库导入」。' };
+    return { ok: false, text: userText, note: '还没选剧情推进预设。去设置面板的「任务」页选一个，或导入一份预设文件。' };
   }
 
   const stored = findStoredPreset(plotSettings.presets, wantedPreset);

@@ -32,7 +32,6 @@ import { clipKind, clipSource, copyBlockToClip, copyTaskToClip, readClip } from 
 import {
   describePresetProblem,
   listPlotPresetNames,
-  readAllPlotPresets,
   readCurrentPlotPresetName,
   readPlotPreset,
   resolveAcuPresetApi,
@@ -286,36 +285,6 @@ function clearArmedOfPreset(name: string): void {
 /** 导入结果的提示语。 */
 const presetNote = ref('');
 
-/**
- * 把数据库里的预设整套抄一份到本地。
- *
- * 为什么要抄：数据库那边的预设是它的私有数据，我们只能按名字实时问它要。
- * 它一关、一改、一删，这边就没得用了。抄一份之后这边是自足的 ——
- * 这也正是用户要的「独立储存、不共用键」。
- */
-function importPresetsFromAcu(): void {
-  const outcome = readAllPlotPresets();
-  if (!outcome.ok) {
-    presetNote.value =
-      outcome.reason === 'no-api'
-        ? '导入失败：读不到数据库脚本的接口。确认它在酒馆里装着并已加载。'
-        : '导入失败：数据库脚本里一个具名预设都没有。';
-    return;
-  }
-
-  // 直接把数据库给的原样交给 mergeStoredPresets —— 包一层是它的事。
-  // 2026-11-01 这里先自己包了一次、它又包一次，落盘成了双层，任务表和提示词被埋进第二层。
-  const merged = mergeStoredPresets(draft.presets, outcome.presets, { source: 'acu' });
-  draft.presets = merged.presets;
-  if (draft.presetName === '' && merged.presets.length > 0) draft.presetName = merged.presets[0].name;
-
-  presetNote.value = UI.plot.presetImportDone(merged.added, merged.replaced, merged.kept, merged.skipped);
-  // 导入是「一次动一批」：直接落盘 + 重装编辑器，不用再点一次「保存」再切回来
-  commitPlot();
-  loadEditor();
-  refreshPresets();
-}
-
 /** 删掉一份本地副本。删的正好是当前选中的，就把选择也清掉，免得指向不存在的东西。 */
 function dropPreset(name: string): void {
   clearArmedOfPreset(name);
@@ -363,7 +332,7 @@ function duplicatePreset(): void {
   if (!stored) return;
   const name = uniquePresetName(`${stored.name} 副本`);
   // 直接把原数据交给 mergeStoredPresets —— 它自己会包成 { name, data }。
-  // （2026-11-01 在「从数据库导入」那里先包了一次、它又包一次，落盘成了双层，别再犯。）
+  // （早先在导入那里先包了一次、它又包一次，落盘成了双层，别再犯。）
   const merged = mergeStoredPresets(draft.presets, [{ ...klona(stored.data as Record<string, unknown>), name }], {
     keepLocal: false,
     source: 'local',
@@ -955,11 +924,10 @@ function pasteTo(presetName: string, taskIndex: number): void {
 const exportData = computed<Record<string, unknown> | null>(() => editingStored.value?.data ?? null);
 
 /**
- * 导入一份文件/一段粘贴进来的 JSON。
+ * 导入一份预设文件。
  *
- * 这里用 `keepLocal: false`（同名覆盖），和「从数据库导入」的默认值相反 ——
- * 用户拿着文件点导入，意思是「用这份替换掉我本地的」；而拉数据库那次是
- * 「看看那边有没有新的」，本地改过的不能被静默冲掉。
+ * 这里用 `keepLocal: false`（同名覆盖）：用户拿着文件点导入，
+ * 意思是「用这份替换掉我本地的那份」。
  */
 function onPresetImport(payload: { presets: Record<string, unknown>[]; skipped: number }): void {
   // 「世界书写入」那三项是脚本全局设置、不在预设本体上：导出时把它们塞进了文件，
@@ -985,11 +953,11 @@ function onPresetImport(payload: { presets: Record<string, unknown>[]; skipped: 
     delete copy[WORLD_BOOK_WRITE_KEY];
     return copy;
   });
-  const merged = mergeStoredPresets(draft.presets, cleanPresets, { keepLocal: false, source: 'paste' });
+  const merged = mergeStoredPresets(draft.presets, cleanPresets, { keepLocal: false, source: 'file' });
   draft.presets = merged.presets;
   if (draft.presetName === '' && merged.presets.length > 0) draft.presetName = merged.presets[0].name;
   presetNote.value = UI.plot.ioImported(merged.added, merged.replaced, merged.skipped + payload.skipped);
-  // 导入是「一次动一批」，和 `importPresetsFromAcu` 一样要立刻落盘 + 重装编辑器。
+  // 导入是「一次动一批」，要立刻落盘 + 重装编辑器。
   // 少这两步时，同名覆盖只换了内存里的草稿：编辑器还摆着旧任务，面板一关这次导入就没了
   // —— 用户看到的就是「导了新版，里面还是旧版」（2026-11-06 修）。
   commitPlot();
@@ -1892,12 +1860,8 @@ function keyMask(key: string): string {
           <span class="acu-notes acu-notes--sm" style="margin: 0">{{ UI.plot.previewOpenHint }}</span>
         </div>
 
-        <div class="acu-row">
-          <button class="acu-btn acu-btn--sm" type="button" @click="importPresetsFromAcu">{{ UI.plot.presetImportAll }}</button>
-          <span class="acu-notes acu-notes--sm" style="margin: 0">{{ UI.plot.presetStoreHint }}</span>
-        </div>
-        <p v-if="draft.presets.length === 0" class="acu-notes acu-notes--sm">{{ UI.plot.presetStoreEmpty }}</p>
-        <p v-else-if="editingStored" class="acu-notes acu-notes--sm">{{ presetSizeText(editingStored) }}</p>
+        <p class="acu-notes acu-notes--sm">{{ UI.plot.presetStoreHint }}</p>
+        <p v-if="editingStored" class="acu-notes acu-notes--sm">{{ presetSizeText(editingStored) }}</p>
         <p v-else-if="draft.presetName !== ''" class="acu-notes" style="color: var(--acu-warning)">{{ UI.plot.presetEditNotLocal }}</p>
 
         <p v-if="presetNote !== ''" class="acu-notes">{{ presetNote }}</p>
