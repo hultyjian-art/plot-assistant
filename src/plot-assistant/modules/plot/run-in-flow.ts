@@ -562,7 +562,14 @@ export async function appendPlotBlock(
       },
       // 用户按了停止键：立刻结束整轮，不要当成接口失败再重发几次
       isAbort: isUserAbortError,
-      checkAbort: () => options.signal?.aborted === true,
+      // 契约要求 checkAbort 抛异常（引擎/验收/阶段调度只在抛错时中止）；
+      // 只返回布尔值会被调用方忽略，退避等待与阶段间隙就停不下来。
+      checkAbort: () => {
+        if (options.signal?.aborted !== true) return;
+        const error = new Error('用户中止了剧情推进');
+        error.name = 'AbortError';
+        throw error;
+      },
       // 被预约的手动任务这轮无视「每几楼」直接参与（引擎按 §8 认这个字段）。
       armedTaskIds,
     };

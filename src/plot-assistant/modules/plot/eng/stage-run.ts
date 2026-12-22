@@ -22,8 +22,8 @@ export interface StageTaskLike {
 
 export interface StageRunOptions<T extends StageTaskLike, R> {
   tasks: T[];
-  /** 跑一个任务。`relayTagMap` 是**本阶段开始时**已累积标签的快照 —— 同阶段的任务互相看不到对方。 */
-  runTask: (task: T, ctx: { relayTagMap: Map<string, any[]>; stage: number }) => Promise<R>;
+  /** 跑一个任务。`relayTagMap` 是**本阶段开始时**已累积标签的快照 —— 同阶段的任务互相看不到对方。返回 null 表示该任务被跳过（如提示词全关）。 */
+  runTask: (task: T, ctx: { relayTagMap: Map<string, any[]>; stage: number }) => Promise<R | null>;
   /** 聚合整轮已完成任务的标签。传入的是**截至本阶段**的成功结果累计。 */
   aggregate: (results: R[]) => { aggregated: Map<string, any[]>; injectOnlyTagNames: Set<string> };
   /** 每阶段结算后调一次；抛异常会终止整轮（原版的 `checkCurrent`） */
@@ -114,7 +114,9 @@ export async function runTasksByStage<T extends StageTaskLike, R extends Partial
     );
     if (rejected) throw rejected.reason;
 
-    const stageResults = settled.map(item => (item as PromiseFulfilledResult<R>).value);
+    const stageResults = settled
+      .map(item => (item as PromiseFulfilledResult<R | null>).value)
+      .filter((result): result is R => result !== null && result !== undefined);
     checkAbort?.();
 
     const stageSuccessful = stageResults.filter(result => Boolean(result && result.success));

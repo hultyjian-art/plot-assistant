@@ -150,7 +150,7 @@ const PlotZ = z.object({
     z.object({
       name: z.string(),
       data: z.record(z.string(), z.unknown()),
-      source: z.union([z.literal('acu'), z.literal('paste')]),
+      source: z.union([z.literal('acu'), z.literal('paste'), z.literal('local'), z.literal('file')]),
       importedAt: z.number(),
     }),
   ),
@@ -530,7 +530,10 @@ function readStoredPreset(raw: unknown): RerushSettings['plot']['presets'][numbe
   return {
     name,
     data: data as Record<string, unknown>,
-    source: item.source === 'paste' ? 'paste' : 'acu',
+    // 来源有四种：acu = 从数据库导入，paste = 老版本粘贴框落盘值，local = 面板新建/另存为，
+    // file = 从文件导入。只认这四种，其余脏值退回 acu。
+    source:
+      item.source === 'paste' || item.source === 'local' || item.source === 'file' ? item.source : 'acu',
     importedAt: typeof item.importedAt === 'number' && Number.isFinite(item.importedAt) ? item.importedAt : 0,
   };
 }
@@ -551,7 +554,9 @@ function readPlotApi(raw: unknown): PlotApiEntry | null {
     // 老数据里可能还存着 ACU 的协议名（openai_compat 等）：读的时候就换成酒馆认的值，
     // 否则下次调用会被后端以 `Unsupported chat_completion_source` 直接打回。
     source: normalizeTavernSource(item.source),
-    maxTokens: readNumberOrLiteral(item.maxTokens, DEFAULT_MAX_TOKENS),
+    // maxTokens 的 schema 是整数（z.number().int()）：存量里若是小数，不在这里取整
+    // 会让下次 SettingsZ.parse 抛错，整份设置（含 API 清单与密钥）被重置成出厂默认。
+    maxTokens: readNumberOrLiteral(item.maxTokens, DEFAULT_MAX_TOKENS, true),
     temperature: readNumberOrLiteral(item.temperature, 1),
     importedFrom: typeof item.importedFrom === 'string' ? item.importedFrom : '',
     // 老版本存下来的条目没有这几个字段：补空串，别让整份设置校验失败
@@ -570,11 +575,17 @@ function readPlotApi(raw: unknown): PlotApiEntry | null {
   };
 }
 
-/** 数字参数允许酒馆的两个特殊字面量 `same_as_preset` / `unset`。 */function readNumberOrLiteral<T extends number | 'same_as_preset' | 'unset'>(
+/**
+ * 数字参数允许酒馆的两个特殊字面量 `same_as_preset` / `unset`。
+ *
+ * `integer` 只给整数项（如 maxTokens）用：温度允许小数，不能一律取整。
+ */
+function readNumberOrLiteral<T extends number | 'same_as_preset' | 'unset'>(
   raw: unknown,
   fallback: T,
+  integer = false,
 ): number | 'same_as_preset' | 'unset' {
-  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return integer ? Math.floor(raw) : raw;
   if (raw === 'same_as_preset' || raw === 'unset') return raw;
   return fallback;
 }

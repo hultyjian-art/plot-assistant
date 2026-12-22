@@ -552,6 +552,7 @@ export const UI = {
     apisModeCustom: '自定义地址',
     apisModeTavern: '跟随酒馆',
     apisName: '名字',
+    apisRenameDuplicate: (name: string) => `已经有一条 API 叫「${name}」了，换一个名字。`,
     apisUrl: '接口地址',
     apisKey: '密钥',
     apisModel: '模型',

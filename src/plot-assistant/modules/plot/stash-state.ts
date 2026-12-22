@@ -35,5 +35,10 @@ export function readPanelStash(stateKey?: string | null): PanelStash {
  * 打补丁的话，用户删掉的那一版会因为补丁里没有它而留在旧账里 —— 看起来像没保存。
  */
 export function savePanelStash(stash: Stash): void {
+  const currentKey = resolveChatKey();
+  if (stash.chatKey !== currentKey) {
+    // 聊天已切换：手里这份是旧聊天的账本，整份写回会覆盖新聊天的账。
+    throw new Error('聊天已切换，暂存区需要刷新后再保存（已取消本次保存，避免覆盖新聊天的账本）。');
+  }
   resolveChatStateStore().saveStash(stash);
 }

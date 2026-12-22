@@ -65,8 +65,12 @@ export function runGestureAction(ctx: RerushContext, actionKey: ActionKey, gestu
 
   switch (actionKey) {
     case 'native':
-      // 原生重刷里含"换插头"的异步步骤，这里不阻塞派发
-      void runNativeRefresh(ctx);
+      // 原生重刷里含"换插头"的异步步骤，这里不阻塞派发；
+      // 必须兜 catch：抛错时不兜会让 locked 永久为 true，之后所有手势都被拦死。
+      void runNativeRefresh(ctx).catch((error: unknown) => {
+        logWarn(TAG.route, MSG.flowAborted(error instanceof Error ? error.message : String(error)), error);
+        standDown();
+      });
       break;
     case 'full':
       void runRerushFlow(ctx, true).catch((error: unknown) => {

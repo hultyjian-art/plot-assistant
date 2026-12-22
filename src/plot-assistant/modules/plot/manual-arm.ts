@@ -17,9 +17,9 @@ function armedStore(): ReturnType<typeof createChatStateStore> {
   return createChatStateStore(resolveChatStorage());
 }
 
-/** 读当前聊天的预约表：坏值、非数组一律当空表，数组里只留字符串。 */
-export function readArmedTaskIds(): string[] {
-  return armedStore().loadArmed();
+/** 读当前聊天的预约表：坏值、非数组一律当空表，数组里只留字符串。readOnly 用于预览，不写坏数据备份。 */
+export function readArmedTaskIds(readOnly = false): string[] {
+  return armedStore().loadArmed(readOnly ? { readOnly: true } : undefined);
 }
 
 /** 整表写回（不是追加）。传入的应是已经清理 / 解除后的最终名单。 */

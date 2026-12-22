@@ -23,6 +23,8 @@ export interface PlotTaskResult {
   rawResponse?: string;
   /** 最后一次拿到手的原文（含没过验收的那次）。只给日志用，不参与正文拼接。 */
   lastRawResponse?: string;
+  /** AI 原样回传（差量合并前）；只给日志「原始回传」用，不参与正文拼接。 */
+  originalRawResponse?: string;
   /** 模型推理内容（酒馆支持 `should_return_reasoning` 时才有）；只给日志看，不进正文。 */
   reasoning?: string;
   extractedTags?: Record<string, string>;

@@ -161,9 +161,83 @@ export function normalizeProviderReply(data: any, format: DirectApiFormat): any 
   };
 }
 
-/** Responses / Interactions SSE 转成 Chat Completion SSE（ACU normalizeProviderStream_ACU）。 */
+/**
+ * Claude 直连的 max_tokens 兜底：Anthropic 的 /messages 接口必填 max_tokens，
+ * 而面板的 `same_as_preset` / `unset` 在直连路径没有「酒馆预设」可跟随。
+ * 附加请求体参数里用户自己写了 max_tokens 时仍以用户写的为准（included 会覆盖它）。
+ */
+const CLAUDE_DEFAULT_MAX_TOKENS = 4096;
+
+/** Claude Messages SSE 转成 Chat Completion SSE（含正文、工具调用与结束原因）。 */
+function normalizeClaudeStream(raw: string): string {
+  const packets: string[] = [];
+  const emit = (delta: any, finish_reason: string | null = null, usage?: any) =>
+    packets.push(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }], ...(usage ? { usage } : {}) })}\n\n`);
+  let completed = false;
+  for (const event of raw.replace(/\r\n/g, '\n').split('\n\n')) {
+    const data = event
+      .split('\n')
+      .filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).trimStart())
+      .join('\n');
+    if (!data) continue;
+    if (data === '[DONE]') {
+      completed = true;
+      continue;
+    }
+    let json: any;
+    try {
+      json = JSON.parse(data);
+    } catch {
+      continue;
+    }
+    if (json?.type === 'error' || json?.error) throw new Error(describeProviderUpstreamError(json));
+    if (json?.type === 'content_block_start') {
+      const block = json.content_block;
+      if (block?.type === 'text' && typeof block.text === 'string' && block.text !== '') emit({ content: block.text });
+      if (block?.type === 'tool_use') {
+        emit({
+          tool_calls: [
+            {
+              index: json.index ?? 0,
+              id: block.id,
+              type: 'function',
+              function: { name: block.name, arguments: '' },
+            },
+          ],
+        });
+      }
+    } else if (json?.type === 'content_block_delta') {
+      const delta = json.delta;
+      if (delta?.type === 'text_delta' && typeof delta.text === 'string') emit({ content: delta.text });
+      if (delta?.type === 'input_json_delta' && typeof delta.partial_json === 'string') {
+        emit({ tool_calls: [{ index: json.index ?? 0, function: { arguments: delta.partial_json } }] });
+      }
+      if (delta?.type === 'thinking_delta' && typeof delta.thinking === 'string') emit({ reasoning: delta.thinking });
+    } else if (json?.type === 'message_delta') {
+      const reason = json.delta?.stop_reason;
+      const finish =
+        reason === 'max_tokens'
+          ? 'length'
+          : reason === 'tool_use'
+            ? 'tool_calls'
+            : reason === 'end_turn' || reason === 'stop_sequence'
+              ? 'stop'
+              : null;
+      const usage = json.usage ? { completion_tokens: json.usage.output_tokens } : undefined;
+      if (finish || usage) emit({}, finish, usage);
+    } else if (json?.type === 'message_stop') {
+      completed = true;
+    }
+  }
+  if (completed) packets.push('data: [DONE]\n\n');
+  return packets.join('');
+}
+
+/** Responses / Interactions / Claude SSE 转成 Chat Completion SSE。 */
 export function normalizeProviderStream(raw: string, format: DirectApiFormat): string {
-  if (format === 'openai_compat' || format === 'claude_messages') return raw;
+  if (format === 'openai_compat') return raw;
+  if (format === 'claude_messages') return normalizeClaudeStream(raw);
   const packets: string[] = [];
   const emit = (delta: any, finish_reason: string | null = null, usage?: any) => packets.push(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }], ...(usage ? { usage } : {}) })}\n\n`);
   let completed = false;
@@ -262,6 +336,7 @@ export async function sendDirectApi(config: DirectApiConfig, signal?: AbortSigna
     stream: false,
   };
   if (typeof config.maxTokens === 'number') base.max_tokens = config.maxTokens;
+  else if (format === 'claude_messages') base.max_tokens = CLAUDE_DEFAULT_MAX_TOKENS;
   if (typeof config.temperature === 'number') base.temperature = config.temperature;
 
   const included = (config.includeBody ?? {}) as Record<string, any>;

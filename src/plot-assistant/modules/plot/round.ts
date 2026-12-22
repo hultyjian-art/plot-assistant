@@ -20,6 +20,7 @@ import { selectTasksForFloor, type ScheduleReason } from './eng/schedule';
 import { buildTagMap, hasContent, lookupTag, type TagMap } from './eng/tags';
 import { collectDirectiveTagNames } from './eng/assemble';
 import { applyTagDiffs, collectKnownTagNames, tagsNeedingFullRefresh } from './eng/tag-diff';
+import { isBlockEnabled } from './eng/prompt-blocks';
 import type { PlotTask } from './eng/task-model';
 import type { PlotApiReply } from './eng/task-accept';
 import type { StashWorking } from './stash-model';
@@ -264,14 +265,16 @@ export async function runPlotRoundForPreset(deps: PlotRoundDeps): Promise<PlotRo
   // 接口要么 400 要么返回一句废话，整轮还会被判成「阶段失败」，用户只看到
   // 「剧情推进未完成」—— 他明明只是关了几个开关。
   //
-  // 只渲一次，顺手把条数记下来：`renderTaskMessages` 里有一整套占位符替换，
-  // 为了判空再跑一遍不值当。
-  const messageCounts = new Map<string, number>();
-  for (const task of scheduledTasks) messageCounts.set(task.id, (await renderMessages(task)).length);
-  const runnableTasks = scheduledTasks.filter(task => (messageCounts.get(task.id) ?? 0) > 0);
-  const skippedNoPrompt = scheduledTasks
-    .filter(task => (messageCounts.get(task.id) ?? 0) === 0)
-    .map(task => task.id);
+  // 只做一次**结构判断**（有没有启用且非空的块），不预渲染 —— 真正的渲染由引擎
+  // 在 runTask 里做一次；换完占位符后变空的极端情况由引擎的 onTaskSkippedNoPrompt 补报。
+  const hasRenderableBlock = (task: PlotTask): boolean =>
+    (Array.isArray(task.promptGroup) ? task.promptGroup : []).some(segment => {
+      if (!segment || !isBlockEnabled(segment)) return false;
+      const raw = segment.content === null || segment.content === undefined ? '' : String(segment.content);
+      return raw !== '';
+    });
+  const runnableTasks = scheduledTasks.filter(hasRenderableBlock);
+  const skippedNoPrompt = scheduledTasks.filter(task => !hasRenderableBlock(task)).map(task => task.id);
 
   // 先告诉调用方「这一轮本来打算跑谁」，再发第一个请求 —— 暂存层靠它算 pending。
   deps.onRoundPlanned?.(runnableTasks);
@@ -294,6 +297,8 @@ export async function runPlotRoundForPreset(deps: PlotRoundDeps): Promise<PlotRo
           previousTags: historyTagMap,
         }),
         reasoning,
+        // 日志的「原始回传」要展示 AI 原话，不是差量合并后的完整文本。
+        originalText: text,
       };
     },
     checkAbort: deps.checkAbort,
@@ -301,6 +306,11 @@ export async function runPlotRoundForPreset(deps: PlotRoundDeps): Promise<PlotRo
     onTaskSettled: deps.onTaskSettled,
     onTaskLogged: deps.onTaskLog,
     onTaskStart: deps.onTaskStart,
+    onTaskSkippedNoPrompt: task => {
+      const id = String(task.id || '');
+      if (id && !skippedNoPrompt.includes(id)) skippedNoPrompt.push(id);
+    },
+    skipEmptyPrompts: true,
     retryDelayMs: deps.retryDelayMs,
     sleep: deps.sleep,
     seedTags: { tagMap: resume.relayTagMap, injectTagNames: resume.injectedTagNames },

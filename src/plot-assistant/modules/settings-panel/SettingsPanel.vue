@@ -56,6 +56,31 @@ function readPlotDraft(source: PlotSettings): PlotSettings {
   return klona(source);
 }
 
+type RerushDraftSections = Pick<RerushSettings, 'bindings' | 'presets' | 'capture' | 'look' | 'timing'>;
+
+/** 拷一份「推进重刷」那几页的草稿（不含剧情推进页，它由 PlotPage 自己持有）。 */
+function readRerushSections(source: RerushSettings): RerushDraftSections {
+  return {
+    bindings: klona(source.bindings),
+    presets: klona(source.presets),
+    capture: klona(source.capture),
+    look: klona(source.look),
+    timing: klona(source.timing),
+  };
+}
+
+/** 把「推进重刷」草稿退回上次保存的样子。 */
+function writeRerushSections(target: RerushSettings, source: RerushDraftSections): void {
+  target.bindings = klona(source.bindings);
+  target.presets = klona(source.presets);
+  target.capture = klona(source.capture);
+  target.look = klona(source.look);
+  target.timing = klona(source.timing);
+}
+
+/** 「推进重刷」那几页上次保存时的快照：没保存前拿它比对出未保存状态。 */
+const savedRerush = ref<RerushDraftSections>(readRerushSections(props.settings));
+
 
 const activeTab = ref<'bindings' | 'capture' | 'feedback'>('bindings');
 /** 左侧功能列当前停在哪一套页面（剧情推进 / 推进重刷 / 使用说明）。批 46：默认落在剧情推进。 */
@@ -96,11 +121,18 @@ const plotPage = ref<{
   markSaved: () => void;
   validationNote: () => string;
 } | null>(null);
-/** 剧情推进那一页有没有改了没存的。别的页没有草稿，所以只看它。 */
+/** 剧情推进那一页有没有改了没存的。 */
 const plotDirty = computed(() => plotPage.value?.isDirtyNow() ?? false);
-/** 放弃这一页的改动，退回上次保存的样子。 */
-function discardPlot(): void {
+/** 「推进重刷」那几页有没有改了没存的。 */
+const rerushDirty = computed(
+  () => JSON.stringify(readRerushSections(draft)) !== JSON.stringify(savedRerush.value),
+);
+/** 整个面板有没有改了没存的（两套页面都算）。 */
+const hasUnsaved = computed(() => plotDirty.value || rerushDirty.value);
+/** 放弃所有未保存改动：剧情推进页与推进重刷页一起退回上次保存的样子。 */
+function discardChanges(): void {
   plotPage.value?.discardDraft();
+  writeRerushSections(draft, savedRerush.value);
 }
 /** 设置面板的分页。 */
 const tabs = [
@@ -446,7 +478,15 @@ function save(): void {
   let settled = false;
   const done = (ok: boolean): void => {
     settled = true;
-    if (ok) plotPage.value?.markSaved();
+    if (!ok) return;
+    // 保存成功后记下新基线：否则「改A→保存→改B→放弃」会退回保存前的 A。
+    savedRerush.value = readRerushSections(draft);
+    if (plotPage.value) {
+      // PlotPage 的草稿是它自己那份副本；同步回 SettingsPanel 的 draft.plot，
+      // 放弃修改时 klona(props.plot) 才能回到「上次保存」而不是「刚打开面板时」。
+      draft.plot = readPlotDraft(plotPage.value.draft);
+      plotPage.value.markSaved();
+    }
   };
   emit('save', {
     bindings: { ...draft.bindings },
@@ -463,7 +503,13 @@ function save(): void {
   }, done);
 
   // 父组件是同步调用的，走到这里回调已经跑过了；没跑说明是老路径（没人关心结果）。
-  if (!settled) plotPage.value?.markSaved();
+  if (!settled) {
+    savedRerush.value = readRerushSections(draft);
+    if (plotPage.value) {
+      draft.plot = readPlotDraft(plotPage.value.draft);
+      plotPage.value.markSaved();
+    }
+  }
 }
 </script>
 
@@ -574,7 +620,7 @@ function save(): void {
         </section>
 
         <!-- 捕获链 -->
-        <section v-if="activeTab === 'capture'" class="rh-block" :class="{ 'rh-pick': picking }">
+        <section v-if="activeTab === 'capture'" class="rh-block" :class="{ 'rh-picking': picking }">
           <label class="rh-line">
             <span>{{ UI.captureRows.aiFloor }}</span>
             <input v-model="draft.capture.fromAiFloor" type="checkbox" />
@@ -654,12 +700,12 @@ function save(): void {
       </div>
 
       <footer class="rh-card-foot">
-        <span v-if="plotDirty" class="rh-dirty-hint">{{ UI.buttons.unsaved }}</span>
+        <span v-if="hasUnsaved" class="rh-dirty-hint">{{ UI.buttons.unsaved }}</span>
         <button
           type="button"
           class="rh-act rh-act-plain"
-          :disabled="!plotDirty"
-          @click="discardPlot"
+          :disabled="!hasUnsaved"
+          @click="discardChanges"
         >
           {{ UI.buttons.discard }}
         </button>

@@ -385,8 +385,11 @@ export function commitProgress(input: CommitProgressInput): CommitProgressResult
   const run = workingFromResults(planned, input.results);
 
   const prevDone = prev?.working?.done ?? [];
+  const prevPending = prev?.working?.pending ?? [];
   const done = dedupe([...prevDone, ...run.done]);
-  const pending = run.pending.filter((id) => !done.includes(id));
+  // 上轮欠着、但这一轮被周期/停用筛掉没进 plannedIds 的任务仍要留在 pending，
+  // 否则 updateWorking 会把 state 标成 complete，续跑缺口凭空消失。
+  const pending = dedupe([...prevPending, ...run.pending]).filter((id) => !done.includes(id));
   const taskTags = mergeTaskTags(prev?.working?.taskTags, run.taskTags);
 
   const base: StashEntry = prev ?? newEntry(input.floorId, input.floorText, input.presetName, now);

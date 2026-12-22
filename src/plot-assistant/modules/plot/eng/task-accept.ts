@@ -74,17 +74,25 @@ function extractionTags(extractTags?: string, exemptTags?: string): string {
 export interface PlotApiReply {
   text: string;
   reasoning?: string;
+  /** AI 原样回传（未经差量合并）；不传时等于 text。只给日志「原始回传」用。 */
+  originalText?: string;
 }
 
-function normalizeApiReply(message: string | PlotApiReply | null | undefined): { text: string; reasoning: string } {
-  if (typeof message === 'string') return { text: message, reasoning: '' };
+function normalizeApiReply(message: string | PlotApiReply | null | undefined): {
+  text: string;
+  reasoning: string;
+  originalText: string;
+} {
+  if (typeof message === 'string') return { text: message, reasoning: '', originalText: message };
   if (message && typeof message === 'object') {
+    const text = typeof message.text === 'string' ? message.text : '';
     return {
-      text: typeof message.text === 'string' ? message.text : '',
+      text,
       reasoning: typeof message.reasoning === 'string' ? message.reasoning : '',
+      originalText: typeof message.originalText === 'string' ? message.originalText : text,
     };
   }
-  return { text: '', reasoning: '' };
+  return { text: '', reasoning: '', originalText: '' };
 }
 
 /** 失败时也尽量把已回传的标签抽出来 —— 只用于暂存展示与日志，不参与正文。 */
@@ -207,6 +215,8 @@ export interface AttemptOutcome {
    * 这一格只给日志用，不参与正文拼接。
    */
   lastRawResponse: string;
+  /** 最后一次 AI 原样回传（差量合并前）；日志「原始回传」展示它，验收/抽取仍用合并后的 rawResponse。 */
+  originalRawResponse: string;
   /**
    * 最后一次拿到手的标签抽取结果 —— **失败时也有值**。
    *
@@ -240,6 +250,7 @@ export async function runTaskAttempts(spec: AttemptSpec): Promise<AttemptOutcome
 
   let rawResponse = '';
   let lastRawResponse = '';
+  let originalRawResponse = '';
   let lastErrorMessage = '';
   let extraction: TaskTagExtraction | null = null;
   let lastExtraction: TaskTagExtraction | null = null;
@@ -270,6 +281,7 @@ export async function runTaskAttempts(spec: AttemptSpec): Promise<AttemptOutcome
       // 用户 2026-11-09：AI 回传常把父子标签贴在同一行，按行解析会认不出层级。
       // 原始回传入手就补换行，抽取、差量、落盘、日志随后看到的都是层级正确的同一份文本。
       rawResponse = normalizeAdjacentTagNewlines(reply.text);
+      originalRawResponse = normalizeAdjacentTagNewlines(reply.originalText);
       reasoning = reply.reasoning;
       lastRawResponse = rawResponse;
       const verdict = checkTaskResponse(rawResponse, spec);
@@ -292,6 +304,7 @@ export async function runTaskAttempts(spec: AttemptSpec): Promise<AttemptOutcome
     success: succeeded,
     rawResponse: succeeded ? rawResponse : '',
     lastRawResponse,
+    originalRawResponse,
     extraction: succeeded ? extraction : lastExtraction,
     reasoning,
     lastErrorMessage,

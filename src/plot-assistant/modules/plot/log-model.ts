@@ -170,7 +170,9 @@ export function entryFromResult(
     promptPreview: clip(meta.promptPreview, PROMPT_PREVIEW_MAX),
     // 失败时 `rawResponse` 是空串（原版口径：没过验收的正文不进正文），但日志必须留下原文 ——
     // 否则用户只看到「验收失败」，不知道 AI 到底回了什么。
-    rawResponse: clip(result.rawResponse || result.lastRawResponse || '', RAW_KEEP_MAX),
+    // 差量模式下 result.rawResponse 是合并后的完整回传；日志的「原始回传」要展示 AI 原话，
+    // 所以优先用 originalRawResponse（没有该字段时退回 rawResponse / lastRawResponse）。
+    rawResponse: clip(result.originalRawResponse || result.rawResponse || result.lastRawResponse || '', RAW_KEEP_MAX),
     reasoning: clip(result.reasoning || '', RAW_KEEP_MAX),
     tags: Object.keys(result.extractedTags || {}),
     injectOnlyTags: [...(result.injectOnlyTagNames || [])],

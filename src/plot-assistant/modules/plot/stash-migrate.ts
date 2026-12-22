@@ -93,7 +93,7 @@ export async function migrateStashToQrf(ctx: { state: { chatKey: string | null }
   // 一层都没搬成就不动账本：先清后写等于删数据。
   // 全部搬成才整本清空；部分成功时只把已搬成的 entries 剔除，没搬成的原样留在账本里。
   if (moved > 0) {
-    if (failed === 0) store.saveStash(createStash(chatKey));
+    if (failed === 0) store.saveStash({ ...createStash(chatKey), orphans: stash.orphans });
     else store.saveStash({ ...stash, entries: stash.entries.filter(entry => !movedEntries.has(entry)) });
   }
   return {

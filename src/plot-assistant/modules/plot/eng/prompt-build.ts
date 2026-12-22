@@ -69,12 +69,27 @@ export function performReplacements(text: string | null | undefined, options: Pe
   const filter = options.filter ?? defaultFilter;
   let processed = text;
 
+  // 先给 `$1` / `$9` 占位：用临时令牌代替，等其余键平铺完再把信封内容按字面填回。
+  // 两个原因：
+  // 1. 替换回调必须用函数式（`() => 内容`），否则世界书正文里的 `$&` / `$'` / `` $` ``
+  //    会被 JS 当成替换模式串展开；
+  // 2. 信封内容先插进去的话，后面的平铺循环会把世界书正文里恰好写着的 `$5` / `$6` /
+  //    `$7` / `$8` / `$U` / `$C` 当成模板占位符二次替换。
+  const slots: Array<{ token: string; content: string }> = [];
+  let slotSeq = 0;
+  const park = (content: string): string => {
+    const token = `\u0000RH_SLOT_${slotSeq}\u0000`;
+    slotSeq += 1;
+    slots.push({ token, content });
+    return token;
+  };
+
   // ── $1：任务级覆盖优先，否则用共享值 ──
   const effectiveWorldbookContent =
     taskOverrides.$1 !== undefined ? String(taskOverrides.$1) : options.worldbookContent;
   processed = processed.replace(
     /(?<!\\)\$1/g,
-    wrapWorldbookContext(effectiveWorldbookContent, filter, '$1'),
+    () => park(wrapWorldbookContext(effectiveWorldbookContent, filter, '$1')),
   );
 
   // ── $9：任务级覆盖优先，否则用 values 里那份 ──
@@ -82,7 +97,7 @@ export function performReplacements(text: string | null | undefined, options: Pe
     taskOverrides.$9 !== undefined ? String(taskOverrides.$9) : String(replacements.$9 || '');
   processed = processed.replace(
     /(?<!\\)\$9/g,
-    wrapWorldbookContext(effectiveDatabaseContent, filter, '$9'),
+    () => park(wrapWorldbookContext(effectiveDatabaseContent, filter, '$9')),
   );
 
   // ── 其余键平铺 ──
@@ -99,6 +114,11 @@ export function performReplacements(text: string | null | undefined, options: Pe
     const filteredValue = filter(value, key);
     // 函数式替换：避免值里的 $& / $1 / $` 被当成替换模式串
     processed = processed.replace(regex, () => filteredValue);
+  }
+
+  // 最后把信封内容按字面填回（函数式替换，世界书正文不再经过任何占位符展开）。
+  for (const slot of slots) {
+    processed = processed.replace(slot.token, () => slot.content);
   }
 
   return processed;

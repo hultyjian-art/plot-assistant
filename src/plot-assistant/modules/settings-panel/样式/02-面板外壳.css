@@ -347,7 +347,7 @@
 }
 
 /* 拖到手势进行中：整块列表禁掉文字选中，免得拖一次就糊蓝一片 */
-.rh-pick {
+.rh-picking {
   user-select: none;
 }
 

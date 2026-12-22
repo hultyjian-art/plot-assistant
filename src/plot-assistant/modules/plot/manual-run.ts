@@ -12,7 +12,8 @@
 import type { RerushContext } from '../types';
 import { captureWithPresets } from '../regex';
 import { appendPlotBlock } from './run-in-flow';
-import { pageToastr } from '../tavern';
+import { mountBubble } from './send-gate';
+import { pageToastr, parentWindow } from '../tavern';
 
 /** 两轮独立跑串行：一轮要调好几次 LLM，跑动中再点按钮不该并发写同一层的账本。 */
 let queue: Promise<void> = Promise.resolve();
@@ -46,13 +47,37 @@ async function runOnce(ctx: RerushContext): Promise<void> {
   // 任务提示词里的「你这轮说了什么」不取输入框，改从最新用户楼层抓原话，
   // 与「推进重刷」的取文口径一致（actions.ts:224）。抓不到就退回楼层正文。
   const userText = captureWithPresets(floorText, ctx.settings.presets)?.text ?? floorText;
-  const result = await appendPlotBlock(ctx, userText, {
-    floor: { messageId: floorId, floorText },
-    join: 'final',
-    independent: true,
-  });
-  if (!result.ok) {
-    // 跑砸了只弹提示：不碰输入框、不删楼层，预约表由 appendPlotBlock 原样留着。
-    pageToastr().warning(result.note || '手动触发的这一轮没跑成');
+
+  // 独立跑也要占运行锁：否则运行期间改楼层，floor-sync 会立刻写盘覆盖本轮成果，
+  // 发送拦截 / 手势也会并发再起一轮（与发送拦截、手势重刷共用同一把锁）。
+  if (ctx.state.locked) {
+    pageToastr().warning('当前有剧情推进正在运行，手动触发这一轮已跳过');
+    return;
+  }
+  ctx.state.locked = true;
+  const abort = new AbortController();
+  const bubble = mountBubble(parentWindow().document ?? document, () => abort.abort());
+  try {
+    const result = await appendPlotBlock(ctx, userText, {
+      floor: { messageId: floorId, floorText },
+      join: 'final',
+      independent: true,
+      signal: abort.signal,
+      onTaskStart: (info) => bubble.setProgress(info),
+      onTaskSettled: (settled) => {
+        if (settled?.taskId) bubble.settleTask(settled.taskId, settled.success === true);
+      },
+    });
+    if (abort.signal.aborted) {
+      pageToastr().warning('手动触发的这一轮已终止');
+      return;
+    }
+    if (!result.ok) {
+      // 跑砸了只弹提示：不碰输入框、不删楼层，预约表由 appendPlotBlock 原样留着。
+      pageToastr().warning(result.note || '手动触发的这一轮没跑成');
+    }
+  } finally {
+    bubble.close();
+    ctx.state.locked = false;
   }
 }

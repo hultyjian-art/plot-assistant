@@ -517,11 +517,16 @@ const wbShownBooks = computed<Array<{ name: string; tag: string }>>(() => {
   return out;
 });
 
+/** 世界书条目读取的请求序号：多个 watch 并发触发时，只让最后一次的结果落地。 */
+let wbEntriesSeq = 0;
+
 async function loadWorldbookEntries(): Promise<void> {
+  const seq = ++wbEntriesSeq;
   const books = wbShownBooks.value.map(item => item.name);
   wbEntryError.value = '';
   if (books.length === 0) {
     wbEntryRows.value = {};
+    wbEntryLoading.value = false;
     return;
   }
   wbEntryLoading.value = true;
@@ -543,13 +548,15 @@ async function loadWorldbookEntries(): Promise<void> {
         };
       });
     }
+    if (seq !== wbEntriesSeq) return;
     wbEntryRows.value = next;
   } catch (error) {
+    if (seq !== wbEntriesSeq) return;
     wbEntryRows.value = {};
     wbEntryError.value = UI.plot.worldbookEntryReadError(error instanceof Error ? error.message : String(error));
     console.warn('[剧情推进助手] 读世界书条目失败', error);
   } finally {
-    wbEntryLoading.value = false;
+    if (seq === wbEntriesSeq) wbEntryLoading.value = false;
   }
 }
 
@@ -1234,13 +1241,19 @@ const previewTask = computed(() => {
 });
 
 /** 重命名时防止重名（两个同名的条目在「用哪条」这事上没法区分）。 */
-function renameApi(api: PlotApiEntry, value: string): void {
-  const next = value.trim();
+function renameApi(api: PlotApiEntry, input: HTMLInputElement): void {
+  const next = input.value.trim();
   const duplicate = draft.apis.some((item) => item !== api && item.name === next);
-  if (duplicate) return;
+  if (duplicate) {
+    // 值没变时 Vue 不会重绘输入框，DOM 会留着用户刚输入的新名 —— 必须手动改回去并给出提示。
+    input.value = api.name;
+    pageToastr()?.warning(UI.plot.apisRenameDuplicate(next));
+    return;
+  }
   const wasActive = draft.activeApiName === api.name;
   const wasEditing = draftApiName.value === api.name;
   api.name = next;
+  input.value = next;
   if (wasActive) draft.activeApiName = next;
   if (wasEditing) draftApiName.value = next;
 }
@@ -1387,7 +1400,7 @@ function keyMask(key: string): string {
               :value="api.name"
               :placeholder="UI.plot.apisName"
               style="flex: 1 1 auto; min-width: 0"
-              @change="renameApi(api, ($event.target as HTMLInputElement).value)"
+              @change="renameApi(api, $event.target as HTMLInputElement)"
             />
           </div>
           <p class="acu-notes acu-notes--sm">

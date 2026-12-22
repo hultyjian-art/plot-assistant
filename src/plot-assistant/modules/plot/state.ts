@@ -82,7 +82,10 @@ export interface LoadedStash {
 }
 
 export interface ChatStateStore {
-  loadStash: (chatKey: string) => LoadedStash;
+  /**
+   * 读暂存账本。`readOnly: true` 时坏数据也不写 `_bad` 备份键（预览这类只读链路用）。
+   */
+  loadStash: (chatKey: string, options?: { readOnly?: boolean }) => LoadedStash;
   saveStash: (stash: Stash) => void;
   loadLog: () => { log: PlotRunLog; warning: StateWarning };
   saveLog: (log: PlotRunLog) => void;
@@ -102,8 +105,8 @@ export interface ChatStateStore {
  * 用子接口扩展最省事：既有调用方拿到的仍是父类型 `ChatStateStore`，完全兼容。
  */
 export interface ArmedChatStateStore extends ChatStateStore {
-  /** 读预约表：非数组 = 读坏，原文备份后当空表；数组里只留字符串条目。 */
-  loadArmed: () => string[];
+  /** 读预约表：非数组 = 读坏，原文备份后当空表；数组里只留字符串条目。readOnly 时不写坏数据备份位。 */
+  loadArmed: (options?: { readOnly?: boolean }) => string[];
   /** 整表写回（不是追加）。 */
   saveArmed: (ids: string[]) => void;
 }
@@ -143,7 +146,7 @@ export function createChatStateStore(storage: VariableStorage): ArmedChatStateSt
     storage.writeAll({ ...all, ...patch });
   };
 
-  const loadStash = (chatKey: string): LoadedStash => {
+  const loadStash = (chatKey: string, options?: { readOnly?: boolean }): LoadedStash => {
     const all = storage.readAll() || {};
     const raw = all[STASH_KEY];
 
@@ -153,7 +156,8 @@ export function createChatStateStore(storage: VariableStorage): ArmedChatStateSt
 
     if (!looksLikeStash(raw)) {
       // 先备份原文再给一份空账本 —— 顺序反了就等于把用户的账本抹了。
-      writeOwn({ [STASH_BAD_KEY]: raw });
+      // 只读调用（预览）只给警告、不写盘，保证预览真的不改聊天变量。
+      if (options?.readOnly !== true) writeOwn({ [STASH_BAD_KEY]: raw });
       return { stash: createStash(chatKey), warning: 'stash_unreadable' };
     }
 
@@ -220,16 +224,16 @@ export function createChatStateStore(storage: VariableStorage): ArmedChatStateSt
    * 非数组或混进脏条目时，先把原文备份到 `_bad` 键再给干净的表 ——
    * 顺序反了就等于把用户的数据抹了（与暂存账本同一条规矩）。
    */
-  const loadArmed = (): string[] => {
+  const loadArmed = (options?: { readOnly?: boolean }): string[] => {
     const all = storage.readAll() || {};
     const raw = all[ARMED_KEY];
     if (raw === undefined || raw === null) return [];
     if (!Array.isArray(raw)) {
-      writeOwn({ [ARMED_BAD_KEY]: raw });
+      if (options?.readOnly !== true) writeOwn({ [ARMED_BAD_KEY]: raw });
       return [];
     }
     const ids = raw.filter((id): id is string => typeof id === 'string');
-    if (ids.length !== raw.length) writeOwn({ [ARMED_BAD_KEY]: raw });
+    if (ids.length !== raw.length && options?.readOnly !== true) writeOwn({ [ARMED_BAD_KEY]: raw });
     return ids;
   };
 

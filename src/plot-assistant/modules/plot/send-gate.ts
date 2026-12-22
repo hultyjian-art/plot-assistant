@@ -490,6 +490,8 @@ export function mountPlotSendGate(ctx: RerushContext): () => void {
   let sendClickCount = 0;
   /** 正在跑剧情推进。 */
   let running = false;
+  /** 运行锁是不是本次发送拦截自己占的：收尾只释放自己那把，不抹掉手势/手动跑的锁。 */
+  let ownsLock = false;
   let abort: AbortController | null = null;
   let bubble: BubbleHandle | null = null;
   /** 等待期临时用户楼层（纯 UI）：默认「伪装开启」时挂，真楼层出现前撤掉。 */
@@ -507,11 +509,15 @@ export function mountPlotSendGate(ctx: RerushContext): () => void {
     abort = null;
     bubble?.close();
     bubble = null;
-    ctx.state.locked = false;
+    if (ownsLock) {
+      ctx.state.locked = false;
+      ownsLock = false;
+    }
   };
 
   const run = async (text: string): Promise<void> => {
     running = true;
+    ownsLock = true;
     ctx.state.locked = true;
     abort = new AbortController();
 
@@ -568,13 +574,12 @@ export function mountPlotSendGate(ctx: RerushContext): () => void {
       }
 
       if (result.ok === false) {
-        // 真跑过却没跑完：停在原地，别把没拼上剧情的原文发出去
         pageToastr()?.warning(result.note, UI.plot.bubbleTitle, { timeOut: TOAST_NOTICE_MS });
         logWarn(TAG.plotGate, result.note);
-        return;
-      }
-
-      if (result.text === text) {
+        // 只有「真跑过却没跑完」才阻塞停在原地；没选预设 / 预设读不出这类配置问题
+        // 不阻塞，落到下面按原文照常放行（与 run-in-flow 的 blocking 契约、actions.ts 一致）。
+        if (result.blocking) return;
+      } else if (result.text === text) {
         // 这一轮没有任务要跑：原文原样发，不拼空块
         logInfo(TAG.plotGate, MSG.plotGateNoTask);
       }
@@ -671,6 +676,12 @@ export function mountPlotSendGate(ctx: RerushContext): () => void {
       swallow(event);
       return;
     }
+    if (ctx.state.locked) {
+      // 手势重刷 / 手动独立跑等其他流程正占着运行锁：别另起一轮并发写同一层的账
+      swallow(event);
+      logWarn(TAG.plotGate, '推进流程正在运行（运行锁已占），本次发送点击已拦下');
+      return;
+    }
     intercept(event, text);
   };
 
@@ -695,6 +706,9 @@ export function mountPlotSendGate(ctx: RerushContext): () => void {
     } catch {
       // 页面正在被拆，取不到就算了。
     }
-    ctx.state.locked = false;
+    if (ownsLock) {
+      ctx.state.locked = false;
+      ownsLock = false;
+    }
   };
 }

@@ -23,7 +23,7 @@ import { writePlotExtraToFloor } from './data/chat-write';
 import { QRF_PLOT, QRF_PLOT_PRESET, makeRoundId } from './eng/writeback';
 import { landingSegmentOf, plotSegmentOf } from './stash-apply';
 import { collectTextTagMap, syncTextIntoTagRecords } from './stash-edit';
-import { activeLanding } from './stash-model';
+import { activeLanding, taskTagsOfLanding } from './stash-model';
 import { enqueueWorldbookStashRecords } from './worldbook-write';
 
 interface FloorLike {
@@ -99,14 +99,18 @@ export async function syncFloorEdit(ctx: RerushContext, messageId: number): Prom
   //
   // 复用面板保存的同一套差量函数（stash-edit 的 syncTextIntoTagRecords），
   // 不另写一份 —— 两条同步路一旦各写一套，迟早漂移。
-  const synced = landing.taskTags
-    ? syncTextIntoTagRecords(landing.taskTags, segment, {
-        reassignTo: firstTaskIdOf(landing),
-        inheritedRecords: landing.carriedTags,
-        textTagNames: landing.textTagNames ?? [...collectTextTagMap(landing.finalText).keys()],
-        onlyKnownTags: landing.textTagNames === undefined,
-      }).records
-    : landing.taskTags;
+  // 老账没有 taskTags：用 taskTagsOfLanding 从 taskRaw / 成品正文现扫一份，
+  // 与面板编辑那条路（stash-flow.ts 的 editLanding）同口径，否则老账在楼层里改了不落标签。
+  const ownTags = taskTagsOfLanding(landing);
+  const synced =
+    landing.taskTags !== undefined || Object.keys(ownTags).length > 0
+      ? syncTextIntoTagRecords(ownTags, segment, {
+          reassignTo: firstTaskIdOf(landing) ?? Object.keys(ownTags)[0],
+          inheritedRecords: landing.carriedTags,
+          textTagNames: landing.textTagNames ?? [...collectTextTagMap(landing.finalText).keys()],
+          onlyKnownTags: landing.textTagNames === undefined,
+        }).records
+      : null;
 
   const next = {
     ...stash,

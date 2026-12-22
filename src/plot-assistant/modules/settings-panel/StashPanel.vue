@@ -66,6 +66,8 @@ onUnmounted(() => {
     clearInterval(runningTimer);
     runningTimer = null;
   }
+  offChatChanged?.stop?.();
+  offChatChanged = null;
 });
 
 /** 写账本 / 改草稿前统一挡一道；挡下时给一句提示，返回 true 表示已挡下。 */
@@ -134,7 +136,22 @@ function inUse(entry: StashEntry, landing: StashLanding): boolean {
   return landing.id === entry.activeLandingId || twins[twins.length - 1].id === landing.id;
 }
 
-onMounted(reload);
+/** 监听酒馆切聊天：面板开着时切聊天要重新读新聊天的账本，不能继续拿着旧聊天的快照保存。 */
+let offChatChanged: { stop?: () => void } | null = null;
+
+onMounted(() => {
+  reload();
+  try {
+    if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined') {
+      offChatChanged = eventOn(tavern_events.CHAT_CHANGED, () => {
+        resetViewer();
+        reload();
+      });
+    }
+  } catch (error) {
+    console.warn('[剧情推进助手] 监听聊天切换失败（暂存面板不会自动刷新）', error);
+  }
+});
 
 // ── 导出 / 导入：把账带到别的聊天文件里 ──
 //

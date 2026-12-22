@@ -41,7 +41,11 @@ import { collectKnownTagNames, tagsNeedingFullRefresh } from './eng/tag-diff';
 import { resolvePlotWorldbook } from './data/tavern-worldbook-scan';
 import { resolveChatStateStore } from './data/chat-vars';
 import { resolveChatKey } from './chat-key';
-import { collectStashTagMap, tagBlocksFromStash } from './stash-model';
+import { collectStashTagMap, tagBlocksFromStash, type Stash, type StashWorking } from './stash-model';
+import { readArmedTaskIds, pruneArmed, toArmedTaskIds } from './manual-arm';
+import { planStashRun } from './stash-flow';
+import { nextUserFloorId } from './send-gate';
+import { parseConfiguredTags } from './eng/task-accept';
 import { readWorldbookEntries, toPlotMessage } from './run-in-flow';
 import { processTavernTemplateText, readRoundIdentity, substituteTavernMacros } from '../tavern';
 import { presetImportOptions } from './preset-options';
@@ -108,14 +112,52 @@ export async function previewPlotRound(ctx: RerushContext, userText = ''): Promi
     readAnchorGap(anchorFloors, taskAnchorNames.get(taskId) ?? '');
   // 预览这一栏显示的是判定用的「第几条用户楼层」，不是绝对楼层号；日志才按绝对楼层号标识。
   const round = anchorFloors.filter((item) => item?.role === 'user').length + 1;
+  // 预览是「即将发出的新一层」的预演：楼层号与真跑 nextUserFloorId() 同源（拿不到才退回末条 + 1）。
+  const lastMessageId = Number(rawChat[rawChat.length - 1]?.message_id);
+  const previewFloorId =
+    nextUserFloorId() ?? (Number.isFinite(lastMessageId) ? lastMessageId + 1 : Number.POSITIVE_INFINITY);
   // `$6` 分模式取值，与真跑那条链（run-in-flow）保持同一口径，否则预览与实跑对不上：
   // 升级模式直接取暂存账本里上一层的标签数据，qrf 模式才从楼层 qrf_plot 读。
   const useStash = plotSettings.stashMode !== 'qrf';
-  const stash = useStash ? resolveChatStateStore().loadStash(resolveChatKey(ctx.state.chatKey)).stash : null;
+  let stash: Stash | null = useStash
+    ? resolveChatStateStore().loadStash(resolveChatKey(ctx.state.chatKey), { readOnly: true }).stash
+    : null;
+  // 续跑：与真跑一样先跑一遍 planStashRun（纯函数、不写盘），把这一轮要接着跑的进度算出来。
+  let working: StashWorking | null = null;
+  if (useStash && stash) {
+    const plan = planStashRun({
+      stash,
+      floorId: previewFloorId,
+      floorText: userText,
+      liveFloorIds: rawChat.map(item => Number(item?.message_id)).filter(Number.isFinite),
+      taskIds: config.tasks.filter(task => task.enabled !== false).map(task => task.id),
+      requiredTagsOfTask: (taskId) => {
+        const task = config.tasks.find(item => item.id === taskId);
+        return task ? parseConfiguredTags(task.extractTags, task.extractInjectTags).join(',') : undefined;
+      },
+      exemptTagsOfTask: (taskId) => config.tasks.find(item => item.id === taskId)?.exemptTags,
+      now: Date.now(),
+    });
+    stash = plan.stash;
+    working =
+      plan.working ??
+      (plan.droppedWorking && plan.droppedWorking.done.length > 0 ? plan.droppedWorking : null);
+  }
+  // 手动任务预约：与真跑同一份预约表，只读（预览不能顺手写回预约表或坏数据备份）。
+  let armed: string[] = [];
+  try {
+    armed = readArmedTaskIds(true);
+  } catch (error) {
+    console.warn('[剧情推进助手] 预览读手动预约表失败，按没有预约处理', error);
+  }
+  const liveAnchorNames = new Set<string>(
+    config.tasks
+      .filter(task => task.enabled !== false && task.schedule?.manual === true)
+      .map(task => taskAnchorNames.get(task.id) ?? ''),
+  );
+  liveAnchorNames.delete('');
+  const armedTaskIds = toArmedTaskIds(pruneArmed(armed, liveAnchorNames), taskAnchorNames);
   const historyChat = chat;
-  // 预览是「即将发出的新一层」的预演：楼层号取真实最后一楼 + 1，与真跑 nextUserFloorId() 主路同源。
-  const lastMessageId = Number(rawChat[rawChat.length - 1]?.message_id);
-  const previewFloorId = Number.isFinite(lastMessageId) ? lastMessageId + 1 : Number.POSITIVE_INFINITY;
   const hasTagRules = config.extractRules.length > 0 || config.excludeRules.length > 0;
   const historyDigest = buildHistoryDigest(
     pickHistoryMessages(
@@ -173,7 +215,7 @@ export async function previewPlotRound(ctx: RerushContext, userText = ''): Promi
   const enabled = config.tasks.filter((task) => task.enabled !== false);
   // 第 4 个参数把「这是第几条用户楼层」交给纯策略层（批104 第6条的起始用户楼层判定靠它）；
   // 真跑链走 round.ts 不改签名，由调用方把它挂在任务的 schedule 上透传，两条链口径一致。
-  const selection = selectTasksForFloor(enabled, gapOf, undefined, round);
+  const selection = selectTasksForFloor(enabled, gapOf, armedTaskIds, round);
   // ── 历史标签表：上一轮 `<plot>` 里的 `<标签>内容</标签>` ──
   //
   // 与真跑路径（`round.ts`）同一张表：`{{标签}}` 查不到就吐 `<标签></标签>` 空壳，
@@ -182,8 +224,8 @@ export async function previewPlotRound(ctx: RerushContext, userText = ''): Promi
   const historyTagMap = buildTagMap(String(previousPlot ?? ''), null, knownTagNames);
   // 与真跑（round.ts）同一口径：{{标签}} 优先看暂存区账本里的上一轮标签投影。
   if (stash) collectStashTagMap(stash, previewFloorId).forEach((value, name) => historyTagMap.set(name, value));
-  // 预览只读、不算续跑：`null` 起点给出的快照就是真跑「全新一轮」的那张接力表。
-  const relayTagMap = buildResumePlan(config.tasks, null).relayTagMap;
+  // 与真跑同一口径：先按 working 算出续跑计划，再用它的接力表当起点。
+  const relayTagMap = buildResumePlan(config.tasks, working).relayTagMap;
   const tasks: PlotPreviewTask[] = [];
   for (const task of selection.due) {
     const messages: PlotRoundMessage[] = await renderTaskMessagesAsync(task, {

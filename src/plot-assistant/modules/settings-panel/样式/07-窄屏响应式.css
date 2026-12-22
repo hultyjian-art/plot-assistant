@@ -258,7 +258,7 @@
     display: inline !important;
   }
 
-  .acu-stash-dialog,
+  .rh-card .acu-stash-dialog,
   .rh-card .acu-preview {
     width: 100vw !important;
     max-width: 100vw !important;

@@ -253,6 +253,30 @@ function managedEntry(item: WbWritePlanItem): Partial<WorldbookEntry> {
   };
 }
 
+/** 结构深比较（忽略对象键顺序）：判断世界书条目是否真的需要重写。 */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== typeof b) return false;
+  if (a === null || b === null || typeof a !== 'object') return false;
+  const aIsArray = Array.isArray(a);
+  const bIsArray = Array.isArray(b);
+  if (aIsArray !== bIsArray) return false;
+  if (aIsArray && bIsArray) {
+    if (a.length !== b.length) return false;
+    return a.every((item, index) => sameValue(item, b[index]));
+  }
+  const aRecord = a as Record<string, unknown>;
+  const bRecord = b as Record<string, unknown>;
+  const aKeys = Object.keys(aRecord);
+  const bKeys = Object.keys(bRecord);
+  return (
+    aKeys.length === bKeys.length &&
+    aKeys.every(
+      key => Object.prototype.hasOwnProperty.call(bRecord, key) && sameValue(aRecord[key], bRecord[key]),
+    )
+  );
+}
+
 /**
  * 一本书内的「清 + 写」一次做完。
  *
@@ -287,9 +311,15 @@ async function syncBookEntries(book: string, writes: WbWritePlanItem[], claimed:
     const write = writeByName.get(name);
     if (write && !seen.has(name)) {
       seen.add(name);
-      next.push({ ...entry, ...managedEntry(write) });
+      const desired = managedEntry(write);
+      const merged = { ...entry, ...desired };
+      // 只在内容/位置真的变了才算改动 —— 否则每轮对账都会把整本书重写一遍，
+      // 底下那句 `if (changed === 0) return 0` 的免写短路永远不成立。
+      if (!sameValue(merged, entry)) changed += 1;
+      next.push(merged);
+    } else {
+      changed += 1;
     }
-    changed += 1;
   }
   for (const item of writes) {
     if (seen.has(item.name)) continue;

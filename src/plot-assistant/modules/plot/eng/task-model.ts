@@ -278,7 +278,9 @@ export function normalizeTask(
   const defaultId = `plotTask${index + 1}`;
 
   const rawId = String(cloned.id || cloned.name || fallback?.id || defaultId).trim();
-  const taskId = rawId.replace(/[^\w-]+/g, '_') || defaultId;
+  // 保留 Unicode 字母/数字（中文任务名不再被压成一串下划线导致两条任务撞 id），
+  // 只把空白、标点等非法字符压成下划线。
+  const taskId = rawId.replace(/[^\p{L}\p{N}_-]+/gu, '_') || defaultId;
   const fallbackName = `剧情任务${index + 1}`;
   const taskName = String(cloned.name || fallback?.name || fallbackName).trim() || fallbackName;
 

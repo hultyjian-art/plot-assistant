@@ -305,7 +305,12 @@ function readPromptContent(record: Loose, id: string): string {
   return '';
 }
 
-/** 最终注入指令：两级回退 `finalSystemDirective → finalDirective`（第三级 `prompts` 已移除）。 */
+/**
+ * 最终注入指令：三级回退 `finalSystemDirective → finalDirective → prompts 段内`。
+ *
+ * 第三级留着是为了兼容「面板新建」旧版本只写进 `prompts` 段、没有顶层键的预设：
+ * 面板要能把内容读出来，保存时再由 `applyPresetDraft` 补写顶层字段，否则用户一保存就丢内容。
+ */
 function readFinalDirective(record: Loose): string {
   const top = text(record.finalSystemDirective) || text(record.finalDirective);
   return top || readPromptContent(record, 'finalSystemDirective');
@@ -346,11 +351,12 @@ export function applyPresetDraft(data: unknown, draft: PresetDraft): Loose {
 
   base.prompts = writePrompts(base.prompts, draft.prompts || ({} as PresetPromptDraft));
 
-  // 顶层那两个老字段：**存在才同步**。
-  // `readFinalDirective` 的优先级是「顶层优先于 prompts」，不同步的话用户改完保存、
-  // 下次跑还是用旧的顶层值 —— 界面显示改了、实际没改，这是最难查的一类错。
+  // 顶层 `finalSystemDirective`：**每次保存都写**。引擎的 `readDirectiveTemplate` 只认顶层
+  // 两级（`finalSystemDirective → finalDirective`），不读 `prompts` 段；面板新建的预设原本
+  // 只写了段内，结果面板看得见、引擎读到空串。无条件写顶层后「面板显示 = 引擎读到」。
+  // 老名字 `finalDirective` 仍然只在原本就有这个键时才同步，不凭空添旧字段。
   const directive = text(draft.prompts?.finalDirective);
-  if (hasOwn(base, 'finalSystemDirective')) base.finalSystemDirective = directive;
+  base.finalSystemDirective = directive;
   if (hasOwn(base, 'finalDirective')) base.finalDirective = directive;
 
   return base;
@@ -794,8 +800,10 @@ export function cloneTaskDraft(source: TaskDraft, existing: TaskDraft[]): TaskDr
     apiName: text(source.apiName),
     blocks: blocks.length > 0 ? blocks : emptyBlocks(),
     blocksKey: source.blocksKey === 'prompts' ? 'prompts' : 'promptGroup',
-    preservedKeys: [],
-    extra: {},
+    preservedKeys: Array.isArray(source.preservedKeys)
+      ? source.preservedKeys.filter((key): key is string => typeof key === 'string')
+      : [],
+    extra: cloneRecord(source.extra),
   };
 }
 
@@ -831,6 +839,7 @@ export function newPresetData(name: string): Loose {
   const base = cloneRecord({});
   base.name = text(name).trim();
   // 不写 `enabled`：那是全局总开关的镜像，新建一份预设不该替用户声明「剧情推进开着」。
+  base.finalSystemDirective = '';
   base.prompts = writePrompts(null, { finalDirective: '' });
   base.contextTurnCount = 3;
   base.contextExtractRules = [];

@@ -126,6 +126,10 @@ export interface PlotRoundOptions<T extends PlotRoundTask = PlotRoundTask> {
   isAbort?: (error: unknown) => boolean;
   /** 每检索到一个任务结果就回调一次 —— 按任务暂存、写运行日志都挂这里。 */
   onTaskSettled?: (result: SettledResult, task: T) => void;
+  /** 任务渲染后一条消息都没有（提示词块全关 / 占位符换完为空）：跳过不发请求，交给调用方记进 skippedNoPrompt。 */
+  onTaskSkippedNoPrompt?: (task: T) => void;
+  /** 为 true 时，渲染出 0 条消息的任务直接跳过（round.ts 用；默认 false 保持引擎旧行为）。 */
+  skipEmptyPrompts?: boolean;
   /**
    * 一个任务跑完（含重试全部用尽）时回调一次，带耗时、尝试次数、报错原文。
    *
@@ -257,6 +261,8 @@ export async function runPlotRound<T extends PlotRoundTask = PlotRoundTask>(
     checkAbort,
     onTaskSettled,
     onTaskLogged,
+    onTaskSkippedNoPrompt,
+    skipEmptyPrompts,
     onStageStart,
     onTaskStart,
     onStageFailed,
@@ -280,8 +286,19 @@ export async function runPlotRound<T extends PlotRoundTask = PlotRoundTask>(
   const totalStages = new Set(activeTasks.map(task => positiveInt(task.stage, 1))).size;
   let startedTasks = 0;
 
-  const runTask = async (task: T, context: { relayTagMap: TagMap; stage: number }): Promise<SettledResult> => {
-    // 进度回调放在最前面：用户要看到的是「现在在跑谁」，不是「刚刚跑完了谁」。
+  const runTask = async (
+    task: T,
+    context: { relayTagMap: TagMap; stage: number },
+  ): Promise<SettledResult | null> => {
+    // 只渲染一次：重试时原样重发，与原版一致。
+    const messages = await renderMessages(task, { task, stage: context.stage, relayTagMap: context.relayTagMap });
+    if (skipEmptyPrompts && messages.length === 0) {
+      // 提示词块全关 / 换完占位符为空：不请求 AI、不占进度、不算失败。
+      onTaskSkippedNoPrompt?.(task);
+      return null;
+    }
+
+    // 进度回调放在渲染之后：用户要看到的是「现在在跑谁」，不是「刚刚跑完了谁」。
     // 重试发生在 runTaskAttempts 内部，不会重复回调（分母不该因为重试而变大）。
     startedTasks += 1;
     if (onTaskStart) {
@@ -300,9 +317,6 @@ export async function runPlotRound<T extends PlotRoundTask = PlotRoundTask>(
         console.warn('[剧情推进助手] 进度回调失败', error);
       }
     }
-
-    // 只渲染一次：重试时原样重发，与原版一致。
-    const messages = await renderMessages(task, { task, stage: context.stage, relayTagMap: context.relayTagMap });
 
     // 计时包住「整段尝试」而不是单次请求：用户问的是「这条任务卡了多久」，
     // 退避等待也算在里面，否则 3 次重试各 5 秒的等待会凭空消失。
@@ -330,6 +344,7 @@ export async function runPlotRound<T extends PlotRoundTask = PlotRoundTask>(
       success: attempt.success,
       rawResponse: attempt.rawResponse,
       lastRawResponse: attempt.lastRawResponse,
+      originalRawResponse: attempt.originalRawResponse,
       reasoning: attempt.reasoning,
       extractedTags: attempt.extraction?.extractedTags,
       injectOnlyTagNames: attempt.extraction?.injectOnlyTagNames,
