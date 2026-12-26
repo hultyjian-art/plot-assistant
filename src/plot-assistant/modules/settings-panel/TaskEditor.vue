@@ -209,6 +209,23 @@ function toggleEnabled(task: TaskDraft, event: Event): void {
         </div>
       </div>
 
+      <!-- 世界书只包含蓝灯（批 128）：开了以后这个任务的 $1 / $9 只发蓝灯（常驻）条目，绿灯条目被过滤掉 -->
+      <div class="acu-row">
+        <label class="acu-toggle">
+          <input
+            v-model="selectedTask.worldbookBlueOnly"
+            type="checkbox"
+            class="acu-toggle__input"
+            :aria-label="UI.plot.editorTaskBlueOnly"
+          />
+          <span class="acu-toggle__track" aria-hidden="true" />
+          <span class="acu-toggle__label">{{ UI.plot.editorTaskBlueOnly }}</span>
+        </label>
+      </div>
+      <p class="acu-notes acu-notes--sm">
+        <strong>{{ UI.plot.editorTaskBlueOnly }}：</strong>{{ UI.plot.editorTaskBlueOnlyHint }}
+      </p>
+
       <div class="acu-row">
         <label>{{ UI.plot.editorTaskName }}</label>
         <input v-model="selectedTask.name" class="acu-input" type="text" style="flex: 1 1 220px; min-width: 0" />

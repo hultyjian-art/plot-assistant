@@ -38,7 +38,7 @@ export interface LogPromptMessage {
   content: string;
 }
 
-/** 一个任务一次尝试的记录。重试会产生新的一条，`attempt` 递增。 */
+/** 一个任务一条记录：引擎在任务最终出结果后回调一次（成功或重试耗尽都只回调一次），`attempt` 是最终第几次尝试。 */
 export interface LogTaskEntry {
   taskId: string;
   taskName: string;

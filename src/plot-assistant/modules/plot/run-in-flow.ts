@@ -481,6 +481,11 @@ export async function appendPlotBlock(
       stashHistoryTags,
       worldbookContent: worldbook.content,
       worldbookDatabaseExcluded: worldbook.contentExcludingDatabase,
+      // 任务开了「世界书只包含蓝灯」时用它：只含蓝灯条目的 $1 / $9（批 128）。
+      blueOnlyWorldbook: {
+        content: worldbook.contentBlueOnly,
+        databaseExcluded: worldbook.contentExcludingDatabaseBlueOnly,
+      },
       gapOf: lastAnchorGapOf,
       userFloorIndex,
       working,

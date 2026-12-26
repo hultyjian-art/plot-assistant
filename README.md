@@ -17,12 +17,12 @@
 酒馆助手脚本区里新建一个脚本，内容只填下面这一行：
 
 ```javascript
-import 'https://cdn.jsdelivr.net/gh/hultyjian-art/plot-assistant@v1.0.9/dist/plot-assistant/index.js'
+import 'https://cdn.jsdelivr.net/gh/hultyjian-art/plot-assistant@v1.2.0/dist/plot-assistant/index.js'
 ```
 
 刷新酒馆，脚本会自己装上。
 
-> 链接里的 `@v1.0.9` 是版本号。**更新时只改这个数字**（比如换成 `@v1.0.10`）就能拉到新版本，文件路径永远不变。
+> 链接里的 `@v1.2.0` 是版本号。**更新时只改这个数字**（比如换成 `@v1.2.1`）就能拉到新版本，文件路径永远不变。
 
 ---
 

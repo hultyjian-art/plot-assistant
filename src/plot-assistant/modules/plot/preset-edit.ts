@@ -128,6 +128,8 @@ export interface TaskDraft {
   description: string;
   /** 这个任务单独用哪条 API（名字）；空 = 跟面板上「当前 API」走。 */
   apiName: string;
+  /** 世界书只包含蓝灯：开启后这个任务的 $1 / $9 只发蓝灯（常驻）条目。 */
+  worldbookBlueOnly: boolean;
   blocks: TaskBlockDraft[];
   /** 提示词组原来存在哪个键上；写回时还写回那儿，不另起一个键。 */
   blocksKey: 'promptGroup' | 'prompts';
@@ -189,6 +191,7 @@ const TASK_EDITABLE_KEYS = new Set([
   'description',
   'promptGroup',
   'prompts',
+  'worldbookBlueOnly',
 ]);
 
 // ───────────────────────── 基础整形 ─────────────────────────
@@ -459,6 +462,7 @@ function readTaskDraft(task: Loose, index: number): TaskDraft {
     finalDirectiveTemplate: text(task.finalDirectiveTemplate),
     description: text(task.description),
     apiName: text(task.apiName).trim(),
+    worldbookBlueOnly: task.worldbookBlueOnly === true,
     blocks: group.blocks,
     blocksKey: group.key,
     preservedKeys: preserved,
@@ -543,6 +547,7 @@ export function applyTaskDrafts(data: unknown, drafts: TaskDraft[]): Loose {
 
     writeSchedule(task, draft);
     writeTaskApi(task, draft.apiName);
+    writeTaskBlueOnly(task, draft.worldbookBlueOnly);
     writeTaskBlocks(task, draft);
     return task;
   });
@@ -561,6 +566,18 @@ function writeTaskApi(task: Loose, apiName: unknown): void {
   const name = text(apiName).trim();
   if (name === '') delete task.apiName;
   else task.apiName = name;
+}
+
+/**
+ * 世界书只包含蓝灯。
+ *
+ * 存在 `task.worldbookBlueOnly` 上（`eng/task-model.ts` 的 `normalizeTask` 认这个键）。
+ * 和 `manual` 同款规矩：**只写 `true`，不写 `false`** —— 关闭 = 删键，
+ * 绝不把默认值塞进导出文件（没开过的旧任务逐字节形状不变）。
+ */
+function writeTaskBlueOnly(task: Loose, blueOnly: unknown): void {
+  if (blueOnly === true) task.worldbookBlueOnly = true;
+  else delete task.worldbookBlueOnly;
 }
 
 /**
@@ -697,6 +714,7 @@ export function newTaskDraft(existing: TaskDraft[]): TaskDraft {
     finalDirectiveTemplate: '',
     description: '',
     apiName: '',
+    worldbookBlueOnly: false,
     blocks: emptyBlocks(),
     blocksKey: 'promptGroup',
     preservedKeys: [],
@@ -798,6 +816,7 @@ export function cloneTaskDraft(source: TaskDraft, existing: TaskDraft[]): TaskDr
     finalDirectiveTemplate: text(source.finalDirectiveTemplate),
     description: text(source.description),
     apiName: text(source.apiName),
+    worldbookBlueOnly: source.worldbookBlueOnly === true,
     blocks: blocks.length > 0 ? blocks : emptyBlocks(),
     blocksKey: source.blocksKey === 'prompts' ? 'prompts' : 'promptGroup',
     preservedKeys: Array.isArray(source.preservedKeys)

@@ -228,9 +228,12 @@ export async function previewPlotRound(ctx: RerushContext, userText = ''): Promi
   const relayTagMap = buildResumePlan(config.tasks, working).relayTagMap;
   const tasks: PlotPreviewTask[] = [];
   for (const task of selection.due) {
+    // 开了「世界书只包含蓝灯」的任务：预览也只用蓝灯版 $1 / $9，与真跑（round.ts）同口径。
+    const blueOnly = task.worldbookBlueOnly === true;
     const messages: PlotRoundMessage[] = await renderTaskMessagesAsync(task, {
       replacements,
-      worldbookContent: worldbook.content,
+      worldbookContent: blueOnly ? worldbook.contentBlueOnly : worldbook.content,
+      taskOverrides: blueOnly ? { $9: worldbook.contentExcludingDatabaseBlueOnly } : undefined,
       relayTagMap,
       historyTagMap,
       // 预览要和真跑一致：宏与 EJS 也在发送前处理掉，否则用户看到的是 `{{char}}` 字面量。

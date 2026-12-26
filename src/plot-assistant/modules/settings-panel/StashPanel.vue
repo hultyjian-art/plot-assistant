@@ -184,8 +184,7 @@ function portFileName(): string {
  */
 function exportStash(): void {
   try {
-    // 导出必须以面板当前持有的账本为准（用户要求：导出的就是暂存区最新状态）。
-    // 按钮在有脏改动时禁用，所以这里拿到的是已保存的最新快照；别重新读聊天变量，
+    // 导出以面板当前持有的账本为准（用户要求：导出的就是暂存区最新状态）；别重新读聊天变量，
     // 那会拿一个比 stash.value 更旧的快照去导出。
     if (!stash.value) {
       portNote.value = t.stashImportNoStash;

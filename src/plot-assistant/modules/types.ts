@@ -353,6 +353,11 @@ export interface TavernContextLike {
   deleteMessages?(messageIndices: number[]): Promise<unknown>;
   /** Luker 暴露的发送入口，等价于点发送按钮（读输入框并发出请求） */
   sendTextareaMessage?(): Promise<unknown>;
+  /**
+   * 酒馆官方判定：「现在在输入框按 Enter 算不算发送」。
+   * 由酒馆自己按「Enter 发送」设置与是否手机端算出来，发送拦截照它决定拦不拦 Enter。
+   */
+  shouldSendOnEnter?(): boolean;
   /** 酒馆的扩展设置；「API 连接配置」就在 connectionManager 里 */
   extensionSettings?: Record<string, unknown>;
   /** 带 CSRF 令牌的请求头，调酒馆自己的后端接口时要用 */

@@ -13,13 +13,22 @@
  * - 捕获阶段的监听一定比按钮自己的 click 处理器先跑，`stopPropagation` 一叫，酒馆那边就收不到
  *   这次点击，等于「按住了发送键」，等剧情跑完再自己按一次。
  *
+ * 拦两个入口，共用同一套流程：
+ * - `#send_but` 的 click（鼠标点发送）；
+ * - 输入框的 Enter 发送（2026-12-26 批130 恢复、批133 与酒馆逐字对齐）：酒馆的 Enter 发送直接调
+ *   `sendTextareaMessage()`，不点按钮，只能在 document 捕获阶段拦 keydown；拦截判定与酒馆
+ *   `processHotkeys` 的条件完全一致（`isEnterSendEvent`），酒馆算发送的必拦、不算发送的必放行。
+ *
  * ## 三种结局
  *
  * 1. **跑成功**：把**最终注入指令**（含 `<plot>` 块）写回输入框，然后替用户点一次发送
  *    （带旁路标记，不会再被自己拦一次）。为什么正文只要指令：用户原话已经通过任务提示词里的
  *    `$8` 进了这一轮的输入，再拼一遍会让主 AI 把同一段话读两遍（用户 2026-11-02 拍板，照 ACU 语义）。
  * 2. **跑失败（真跑过但没跑完）**：输入框保持原文，什么都不发。用户再点一次会接着上次的欠账跑。
- * 3. **不该拦**（开关没开、正在生成、输入框是空的、点了终止）：一律放行，让酒馆照旧。
+ * 3. **不该拦**（开关没开、输入框为空（含只剩空白，走酒馆自己的逻辑如 continue_on_send，用户批134 拍板）、
+ *    点酒馆自己的「继续」按钮（#option_continue / #mes_continue / Alt+Enter，本来就不在这条拦截路径上）、
+ *    点击被别的脚本/自己打过旁路标记、或该键在酒馆里根本不算发送——见 isEnterSendEvent）：
+ *    一律放行，让酒馆照旧。正在跑剧情 / 运行锁被占时，把多按的这一下吞掉，不让原文直接发出去。
  *
  * ## 「解除发送伪装」
  *
@@ -32,7 +41,7 @@
  */
 
 import { TOAST_NOTICE_MS } from '../constants';
-import { currentMessageId, pageQuery, parentWindow, pageToastr } from '../tavern';
+import { currentMessageId, pageQuery, parentWindow, pageToastr, stContext } from '../tavern';
 import { logInfo, logWarn } from '../logger';
 import { TAG, MSG, UI } from '../copy';
 import { appendPlotBlock } from './run-in-flow';
@@ -467,6 +476,57 @@ function clickSend(): void {
   $btn.trigger('mousedown').trigger('mouseup').click();
 }
 
+/** 键盘事件里判断「这一次回车会不会触发酒馆发送」要看的字段（与酒馆 processHotkeys 用到的字段一致）。 */
+export interface EnterSendEventLike {
+  key?: string;
+  isComposing?: boolean;
+  shiftKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+}
+
+/** 判断一次 Enter 是否构成「酒馆发送」时要查的页面状态。 */
+export interface EnterSendProbe {
+  /** document.activeElement */
+  activeElement: unknown;
+  /** 酒馆的发送输入框（#send_textarea），对应酒馆 hotkeyTargets.send_textarea */
+  textarea: unknown;
+  /** 酒馆官方接口 SillyTavern.getContext().shouldSendOnEnter */
+  shouldSendOnEnter: (() => unknown) | null | undefined;
+  /** 酒馆是否有弹窗打开（对应酒馆 Popup.util.isPopupOpen()，DOM 等价判断见 mountPlotSendGate） */
+  isPopupOpen: boolean;
+}
+
+/**
+ * 这次 Enter 键按下，酒馆会不会把它当成「发送」？
+ *
+ * 唯一判据：与酒馆逐字一致（用户 2026-12-26 批133 拍板「不多判也不少判」）。
+ * 酒馆原句（`RossAscends-mods.js` 的 `processHotkeys`）：
+ *
+ *   if (Popup.util.isPopupOpen()) return;
+ *   if (document.activeElement == hotkeyTargets.send_textarea) {
+ *     const sendOnEnter = shouldSendOnEnter();
+ *     if (!event.isComposing && !event.shiftKey && !event.ctrlKey && !event.altKey
+ *         && event.key == 'Enter' && sendOnEnter) { event.preventDefault(); sendTextareaMessage(); return; }
+ *   }
+ *
+ * 因为条件与酒馆完全相同，所以酒馆会发送的回车我们必拦、酒馆不发送的回车我们必放行；
+ * 酒馆不发送而送出去（例如把回车落到别的元素上）的情况由按钮 click 路径负责。
+ */
+export function isEnterSendEvent(event: EnterSendEventLike, probe: EnterSendProbe): boolean {
+  if (probe.isPopupOpen) return false;
+  if (!probe.textarea || probe.activeElement !== probe.textarea) return false;
+  if (event.key !== 'Enter') return false;
+  if (event.isComposing) return false;
+  if (event.shiftKey || event.ctrlKey || event.altKey) return false;
+  if (typeof probe.shouldSendOnEnter !== 'function') return false;
+  try {
+    return probe.shouldSendOnEnter() === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 装上发送拦截，返回卸载函数。
  *
@@ -670,7 +730,9 @@ export function mountPlotSendGate(ctx: RerushContext): () => void {
     if (!ctx.settings.plot.enabled) return;
 
     const text = readInput().trim();
-    if (text === '') return;
+    // 空输入（含只剩空白）不触发剧情推进：放行给酒馆自己的逻辑（如 continue_on_send 走「继续」，用户批134 拍板）。
+    // 但正在跑剧情 / 运行锁被占时，输入框可能刚被伪装临时清空，那种「空」不能放进酒馆，仍走下面吞掉。
+    if (text === '' && !running && !ctx.state.locked) return;
     if (running) {
       // 已经有一轮在跑：把第二次点击吞掉，别让它变成一次"原文直接发送"
       swallow(event);
@@ -685,14 +747,62 @@ export function mountPlotSendGate(ctx: RerushContext): () => void {
     intercept(event, text);
   };
 
-  // 只拦 #send_but 的 click，不单独拦输入框的 Enter（2026-11-16 第133次）。
-  // Enter 发送、Ctrl+Enter 发送、手机发送键最终都会点到 #send_but，按钮这一层拦得住；
-  // 手机软键盘的「换行」不会点到发送按钮，自然放行。不必猜 Enter 语义，也不读
-  // power_user.send_on_enter（该字段读不到时曾把 Enter 直接放行，导致电脑端 Enter 发送绕过剧情推进）。
+  // ── Enter 发送拦截（2026-12-26 批130 恢复，批133 对齐酒馆判定）──────────
+  // 第133次（2026-11-16）曾删掉 Enter 键盘拦截、只留 #send_but 的 click，理由是「Enter 发送最终都会点到按钮」。
+  // 实测 Luker 2.11 / SillyTavern 1.19.1 不成立：Enter 在 RossAscends-mods.js 里直接调
+  // sendTextareaMessage() → Generate()，全程不点 #send_but，所以 v1.1.0~v1.1.3 的 Enter 发送
+  // 一直绕过剧情推进。现在在 document 捕获阶段拦 keydown（比酒馆的 jQuery bubble 监听先跑），
+  // 判定「这一下在酒馆算不算发送」与酒馆 processHotkeys 逐字一致（见 isEnterSendEvent）；
+  // 但业务上「空输入 / 酒馆自己的继续按钮」不触发剧情推进（用户批134 拍板）：空输入放行给酒馆自己处理，
+  // Alt+Enter（酒馆转点 #option_continue）因 altKey 本来就不算这里的普通发送，#option_continue / #mes_continue
+  // 也不是 #send_but，自然都不拦。
+  const isPopupOpen = (): boolean => {
+    try {
+      return doc.querySelector('dialog.popup[open]') !== null;
+    } catch {
+      return false;
+    }
+  };
+
+  const onKeyDown = (event: Event): void => {
+    if (!ctx.settings.plot.enabled) return;
+    const tavernCtx = stContext();
+    const shouldSendOnEnter =
+      typeof tavernCtx?.shouldSendOnEnter === 'function' ? () => tavernCtx.shouldSendOnEnter!() : null;
+    if (
+      !isEnterSendEvent(event as KeyboardEvent, {
+        activeElement: doc.activeElement,
+        textarea: doc.querySelector('#send_textarea'),
+        shouldSendOnEnter,
+        isPopupOpen: isPopupOpen(),
+      })
+    ) {
+      return;
+    }
+
+    const text = readInput().trim();
+    // 空输入（含只剩空白）不触发剧情推进，原样放行给酒馆自己处理（如 continue_on_send 的「继续」）；
+    // 正在跑 / 锁被占时输入框可能是被伪装临时清空的，仍交给下面的分支吞掉。
+    if (text === '' && !running && !ctx.state.locked) return;
+    if (running) {
+      // 已经有一轮在跑：把这次 Enter 吞掉，别让酒馆把原文直接发出去
+      swallow(event);
+      return;
+    }
+    if (ctx.state.locked) {
+      swallow(event);
+      logWarn(TAG.plotGate, '推进流程正在运行（运行锁已占），本次 Enter 发送已拦下');
+      return;
+    }
+    intercept(event, text);
+  };
+
   doc.addEventListener('click', onClick, true);
+  doc.addEventListener('keydown', onKeyDown, true);
 
   return () => {
     doc.removeEventListener('click', onClick, true);
+    doc.removeEventListener('keydown', onKeyDown, true);
     abort?.abort();
     pendingFloor?.finish();
     pendingFloor = null;

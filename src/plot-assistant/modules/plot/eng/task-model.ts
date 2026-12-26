@@ -75,6 +75,14 @@ export interface PlotTask {
    * 所以和 `schedule` 一样只在源数据真的写了才带上这个键。
    */
   apiName?: string;
+  /**
+   * 世界书只包含蓝灯（批 128 新增，上游**没有**这个字段）。
+   *
+   * 开启后这个任务的 `$1` / `$9` 只发蓝灯（常驻）条目，绿灯（关键词触发）条目被过滤掉；
+   * 类型未知的条目按用户拍板保留。和 `schedule` / `apiName` 一样只在源数据真的写了
+   * `true` 才带上这个键，没写的旧任务逐字节形状不变。
+   */
+  worldbookBlueOnly?: boolean;
 }
 
 type Loose = Record<string, any>;
@@ -288,6 +296,9 @@ export function normalizeTask(
   const schedule = normalizeTaskSchedule(cloned.schedule, fallback?.schedule);
   const apiName = normalizeTaskApiName(cloned.apiName, fallback?.apiName);
   const exemptTags = typeof cloned.exemptTags === 'string' ? cloned.exemptTags : fallback?.exemptTags || '';
+  const worldbookBlueOnly =
+    cloned.worldbookBlueOnly === true ||
+    (cloned.worldbookBlueOnly === undefined && fallback?.worldbookBlueOnly === true);
 
   return {
     id: taskId,
@@ -318,6 +329,7 @@ export function normalizeTask(
     agentControl: normalizeAgentControl(cloned.agentControl, fallback?.agentControl),
     ...(schedule ? { schedule } : {}),
     ...(apiName !== '' ? { apiName } : {}),
+    ...(worldbookBlueOnly ? { worldbookBlueOnly: true } : {}),
   };
 }
 

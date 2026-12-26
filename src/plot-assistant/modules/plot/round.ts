@@ -40,6 +40,11 @@ export interface PlotRoundDeps {
   worldbookDatabaseExcluded?: string;
   /** 每个任务自己的世界书覆盖（上游按任务算 `$1`，这里留出注入点） */
   taskWorldbook?: (task: PlotTask) => string | undefined;
+  /**
+   * 任务开了「世界书只包含蓝灯」（批 128）时用的世界书：只含蓝灯（常驻）条目的 `$1` 与 `$9`。
+   * 不传 = 没有蓝灯过滤（该任务照旧用全量）。
+   */
+  blueOnlyWorldbook?: { content: string; databaseExcluded?: string };
   /** 上一轮剧情（`$6`）；按任务不同可以给不同的值 */
   previousPlot?: string;
   /**
@@ -207,13 +212,17 @@ export async function runPlotRoundForPreset(deps: PlotRoundDeps): Promise<PlotRo
   }
 
   const renderMessages = async (task: PlotTask, relayTagMap?: TagMap): Promise<PlotRoundMessage[]> => {
+    // 任务开了「世界书只包含蓝灯」：$1 / $9 都换成只含蓝灯条目的那份（没传蓝灯版就照旧用全量）。
+    const blue = task.worldbookBlueOnly === true ? deps.blueOnlyWorldbook : undefined;
     const context: TaskRenderContext = {
       replacements: baseReplacements,
       // `$1` 走信封，`performReplacements` 只认 `worldbookContent` 这个位置，
       // **不会**回头去 `replacements.$1` 里拿。之前这里没传，于是每个任务里的 `$1`
       // 都被换成一对空标签 —— 模型拿不到世界书，还不报错（2026-11-01 修）。
-      // 任务自己的世界书（`taskWorldbook`）优先，它和上游一样是任务级覆盖。
-      worldbookContent: deps.taskWorldbook?.(task) ?? deps.worldbookContent,
+      // 任务自己的世界书（`taskWorldbook`）优先，它和上游一样是任务级覆盖；其次是蓝灯版。
+      worldbookContent: deps.taskWorldbook?.(task) ?? (blue ? blue.content : undefined) ?? deps.worldbookContent,
+      // `$9` 的任务级覆盖走 taskOverrides（`performReplacements` 认 `$9`）；蓝灯版开了就一起换。
+      taskOverrides: blue && blue.databaseExcluded !== undefined ? { $9: blue.databaseExcluded } : undefined,
       historyTagMap,
       // 阶段接力：引擎每一步都会递进来「本阶段开始那一刻」的标签快照；
       // 没递（比如算提示词条数那一次）就退到续跑起点。

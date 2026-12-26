@@ -17,6 +17,11 @@
  * （comment 以 `TavernDB-ACU-` / `总结条目` / `小总结条目` / `重要人物条目` 开头）。
  * 所以这里**一次扫描两个出口**，与上游 `Promise.allSettled([...])` 的写法对应。
  *
+ * 批 128 新增「世界书只包含蓝灯」：任务开了这个开关时，它的 `$1` / `$9` 只用
+ * `contentBlueOnly` / `contentExcludingDatabaseBlueOnly` —— 只留蓝灯（`strategy.type === 'constant'`）
+ * 条目，绿灯（关键词触发）与向量条目全剔掉；类型未知（反查不到 / 条目没写 strategy）按用户拍板保留。
+ * 过滤照旧叠在勾选、屏蔽词、托管前缀之上；`$9` 仍多剔一层数据库生成条目。
+ *
  * 上游来源：`src/service/worldbook/pipeline.ts:1214` 的
  * `collectCombinedWorldbookEntriesByStrategy_ACU` + `:1396`
  * `buildCombinedWorldbookContentByStrategy_ACU`，以及 `plot-task-engine.ts:1333`
@@ -69,7 +74,7 @@ export interface WorldbookHitEntry {
   normalizedComment: string;
   content: string;
   enabled: boolean;
-  /** `constant` = 蓝灯常驻，`selective` = 绿灯按关键词。 */
+  /** `constant` = 蓝灯常驻，`selective` = 绿灯按关键词，`vectorized` = 向量；`''` = 原始条目没写 strategy（类型未知）。 */
   type: string;
   key: string[];
   position: string;
@@ -168,7 +173,7 @@ export function normalizeTavernEntry(raw: TavernEntryLike, bookName: string, pla
     normalizedComment,
     content: String(raw.content ?? ''),
     enabled: raw.enabled !== false,
-    type: String(raw.strategy?.type ?? 'selective'),
+    type: typeof raw.strategy?.type === 'string' ? raw.strategy.type : '',
     key: stringKeys,
     // 酒馆助手给的是规范位置（`before_character_definition` / `at_depth` …），
     // 但排序比较器只认上游那三个段位名，所以这里必须过一遍归一化。
@@ -199,6 +204,8 @@ export interface CollectHitsOptions {
   includeEntry?: (entry: WorldbookHitEntry) => boolean;
   isSelected?: (entry: WorldbookHitEntry) => boolean;
   forceIncludeEntry?: (entry: WorldbookHitEntry) => boolean;
+  /** 只留蓝灯（`type === 'constant'`）条目：任务开了「世界书只包含蓝灯」时用。 */
+  constantOnly?: boolean;
   maxRecursionDepth?: number;
 }
 
@@ -234,11 +241,15 @@ export function collectWorldbookHits(options: CollectHitsOptions): WorldbookHitE
   const userEnabledEntries = allEntries
     .filter(entry => (excludeDisabledEntries ? entry.enabled : true) || forcedSet.has(entry))
     .filter(entry => isSelected(entry) !== false);
-  if (userEnabledEntries.length === 0) return [];
+  // 蓝灯过滤：只留常驻条目，绿灯（关键词触发）与向量条目全剔掉；类型未知的条目按批 128 拍板保留。
+  const blueOnly = options.constantOnly === true;
+  const eligibleEntries = blueOnly ? userEnabledEntries.filter(entry => isBlueLightEntry(entry)) : userEnabledEntries;
+  if (eligibleEntries.length === 0) return [];
 
   let baseScanText = String(options.baseScanText ?? '').toLowerCase();
-  const constantEntries = userEnabledEntries.filter(entry => entry.type === 'constant');
-  let keywordEntries = userEnabledEntries.filter(entry => entry.type !== 'constant' && !forcedSet.has(entry));
+  const constantEntries = eligibleEntries.filter(entry => entry.type === 'constant' || (blueOnly && entry.type === ''));
+  // 蓝灯模式不再扫关键词：绿灯条目本来就该被滤掉，未知类型已直接算进常驻那一拨。
+  let keywordEntries = blueOnly ? [] : eligibleEntries.filter(entry => entry.type !== 'constant' && !forcedSet.has(entry));
 
   if (options.includeConstantEntriesInBaseScan === true) {
     const constantBaseText = constantEntries
@@ -475,6 +486,10 @@ export interface PlotWorldbookResult {
   content: string;
   /** `$9`：同一套扫描，但剔掉数据库生成的条目。 */
   contentExcludingDatabase: string;
+  /** 只含蓝灯（常驻）条目的 `$1`：任务开了「世界书只包含蓝灯」时用。 */
+  contentBlueOnly: string;
+  /** 只含蓝灯条目、且照旧剔掉数据库生成条目的 `$9`。 */
+  contentExcludingDatabaseBlueOnly: string;
 }
 
 /**
@@ -487,28 +502,27 @@ export function buildPlotWorldbookTexts(options: PlotWorldbookOptions): PlotWorl
   const filters = createPlotFilters({ enabledEntries: options.enabledEntries });
   const baseScanText = [options.baseScanText || '', options.extraScanText || ''].filter(Boolean).join('\n');
 
-  const content = formatWorldbookHits(
-    collectWorldbookHits({
-      bookNames: options.bookNames,
-      entriesByBook: options.entriesByBook,
-      baseScanText,
-      includeConstantEntriesInBaseScan: true,
-      ...filters,
-    }),
-  );
+  const collect = (excludeDatabase: boolean, blueOnly: boolean): string =>
+    formatWorldbookHits(
+      collectWorldbookHits({
+        bookNames: options.bookNames,
+        entriesByBook: options.entriesByBook,
+        baseScanText,
+        includeConstantEntriesInBaseScan: true,
+        ...filters,
+        ...(blueOnly ? { constantOnly: true } : {}),
+        ...(excludeDatabase
+          ? { excludeEntry: (entry: WorldbookHitEntry) => filters.includeEntry(entry) === false || isDatabaseGeneratedEntry(entry) }
+          : {}),
+      }),
+    );
 
-  const contentExcludingDatabase = formatWorldbookHits(
-    collectWorldbookHits({
-      bookNames: options.bookNames,
-      entriesByBook: options.entriesByBook,
-      baseScanText,
-      includeConstantEntriesInBaseScan: true,
-      ...filters,
-      excludeEntry: entry => filters.includeEntry(entry) === false || isDatabaseGeneratedEntry(entry),
-    }),
-  );
-
-  return { content, contentExcludingDatabase };
+  return {
+    content: collect(false, false),
+    contentExcludingDatabase: collect(true, false),
+    contentBlueOnly: collect(false, true),
+    contentExcludingDatabaseBlueOnly: collect(true, true),
+  };
 }
 
 /**
@@ -552,7 +566,12 @@ export interface ActivationWorldbookOptions {
   enabledEntries?: Record<string, unknown> | null;
 }
 
-function activatedToHit(raw: ActivatedWorldbookEntry, index: number): WorldbookHitEntry {
+/** 蓝灯判定：类型已知时只认 `constant`；类型未知（原始条目表里反查不到、或条目没写 strategy）按批 128 用户拍板保留。 */
+function isBlueLightEntry(entry: Pick<WorldbookHitEntry, 'type'>): boolean {
+  return entry.type === '' || entry.type === 'constant';
+}
+
+function activatedToHit(raw: ActivatedWorldbookEntry, index: number, type = ''): WorldbookHitEntry {
   const { rawComment, normalizedComment } = getCommentInfo({
     comment: raw.comment,
     name: raw.comment,
@@ -565,7 +584,7 @@ function activatedToHit(raw: ActivatedWorldbookEntry, index: number): WorldbookH
     normalizedComment,
     content: String(raw.content ?? ''),
     enabled: true,
-    type: 'selective',
+    type,
     key: [],
     position: String(raw.position ?? ''),
     depth: typeof raw.depth === 'number' && Number.isFinite(raw.depth) ? raw.depth : 0,
@@ -584,19 +603,34 @@ export function buildPlotWorldbookTextsFromActivation(
   const scanBooks = new Set((options.bookNames ?? []).filter(bookName => enabledSet.has(bookName)));
   const directBooks = (options.bookNames ?? []).filter(bookName => !enabledSet.has(bookName));
 
-  const collect = (excludeDatabase: boolean): string => {
+  // 激活清单只带书与 uid、不带「蓝灯/绿灯」类型，拿「书 + uid」回原始条目表反查 strategy.type。
+  // 反查不到（或原始条目没写 strategy）算类型未知，`isBlueLightEntry` 会按拍板保留。
+  const typeByKey = new Map<string, string>();
+  for (const bookName of options.bookNames ?? []) {
+    for (const raw of options.entriesByBook?.[bookName] ?? []) {
+      if (!raw || raw.uid === undefined || raw.uid === null) continue;
+      typeByKey.set(`${bookName}\u0000${String(raw.uid)}`, typeof raw.strategy?.type === 'string' ? raw.strategy.type : '');
+    }
+  }
+  const activatedTypeOf = (activated: ActivatedWorldbookEntry, bookName: string): string => {
+    if (activated?.uid === undefined || activated?.uid === null || activated?.uid === '') return '';
+    return typeByKey.get(`${bookName}\u0000${String(activated.uid)}`) ?? '';
+  };
+
+  const collect = (excludeDatabase: boolean, blueOnly: boolean): string => {
     const kept: WorldbookHitEntry[] = [];
     const accept = (entry: WorldbookHitEntry): boolean =>
       filters.includeEntry(entry) &&
       filters.isSelected(entry) &&
-      (!excludeDatabase || !isDatabaseGeneratedEntry(entry));
+      (!excludeDatabase || !isDatabaseGeneratedEntry(entry)) &&
+      (!blueOnly || isBlueLightEntry(entry));
 
     // ① 参与酒馆扫描的书：只认酒馆自己算出来的激活结果，一条不多一条不少。
     const activatedList = options.activatedEntries ?? [];
     activatedList.forEach((activated, index) => {
       const bookName = String(activated?.world ?? '');
       if (!scanBooks.has(bookName)) return;
-      const entry = activatedToHit(activated, index);
+      const entry = activatedToHit(activated, index, activatedTypeOf(activated, bookName));
       if (accept(entry)) kept.push(entry);
     });
 
@@ -616,7 +650,12 @@ export function buildPlotWorldbookTextsFromActivation(
     return formatWorldbookHits(kept.sort(compareByNativeOrder));
   };
 
-  return { content: collect(false), contentExcludingDatabase: collect(true) };
+  return {
+    content: collect(false, false),
+    contentExcludingDatabase: collect(true, false),
+    contentBlueOnly: collect(false, true),
+    contentExcludingDatabaseBlueOnly: collect(true, true),
+  };
 }
 
 /**

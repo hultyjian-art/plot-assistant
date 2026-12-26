@@ -85,8 +85,7 @@ export function collectTaskRawResponses(taskResults: PlotTaskResult[] | null | u
 /**
  * 拼出要写回楼层的那一份数据。纯函数，不碰酒馆。
  *
- * `taskResults` 全失败时**不新建** `qrf_plot_tasks` 键（ACU 只在 `length > 0` 时才建），
- * 但楼层里原有的旧值要留着 —— 上一轮的任务级回传不该被这一轮的失败擦掉。
+ * 旧的 `qrf_plot_tasks` 不再写入；楼里原有的那份留着不动，读端会忽略它。
  */
 export function buildPlotWriteback(input: PlotWritebackInput): PlotWriteback {
   const extra: Record<string, unknown> = { ...(input.extra || {}) };
